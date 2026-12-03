@@ -3,6 +3,7 @@ import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { crearCaminata } from './caminar.js?v=20261121f';   // versión: obliga al navegador a tomar el archivo nuevo
 import { calificar, CLASES as MEDALLAS } from './calificacion.js';
+import { instalarGuiaGemelo } from './gemelo_guia.js';
 import { claseCob, TAREAS, zonaDestello } from './slotting.js';
 import { ESTIBA_M, configurarModulas, nombreModula, modulaDeRack, mezanine, muelles, construirModelo, cajaUbic, cajaModulo, parseUbic, claveModulo, aMundo, esquinasMundo, LAYOUT_DEFECTO, capacidadRegla, areaModulas, compilarMascara, configurarFormato, detectarFormato, formatoActual } from './geometria.js';
 
@@ -1173,7 +1174,8 @@ export function crearMapa(E, U) {
   // ---------------------------------------------------------------- API
   async function mostrar() {
     if (!st.iniciado) {
-      iniciarEscena(); await asegurarModelo(); reconstruir(); dialogo();   // los rangos de las Modulas se leen antes de interpretar los códigos
+      iniciarEscena(); await asegurarModelo(); reconstruir(); dialogo();
+      instalarGuiaGemelo().primeraVez(st.bodega || 'Mi bodega');   // la primera vez, la guía para armar el layout   // los rangos de las Modulas se leen antes de interpretar los códigos
       $('#mRack').onchange = e => { st.filtros.rack = e.target.value; pintar(); encuadreGeneral(); };
       $('#mNivel').onchange = e => { st.filtros.nivel = e.target.value; pintar(); };
       $('#mColor').onchange = $('#mColor').oninput = e => { if (st.color !== e.target.value) { st.color = e.target.value; pintar(); } };   // con mouse o teclado; la leyenda sigue siempre a la lista

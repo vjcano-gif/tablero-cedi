@@ -82,13 +82,20 @@ const G = {
     ['Recomendaciones', 'Asignar picking, bajar a zona dorada, bajar por peso, ampliar cara, liberar zona dorada, pasar excedente a reserva, consolidar, uniproducto para el A. Clic en una tarjeta para listarlos.'],
     ['Matriz zona × estiba', 'Definidas, ocupadas, uniproducto, multiproducto, unidades, mezcla ABC y llenado por volumen. Clic en una fila para ver sus artículos.'],
   ]],
+  ddmrp: ['DDMRP', [
+    ['Amortiguador', 'Por artículo: amarillo = consumo promedio diario (ADU) × lead time; rojo = amarillo × factor de lead time × (1 + factor de variabilidad); verde = el mayor de ADU × ciclo de pedido, el rojo base y el lote mínimo. Topes: rojo, rojo + amarillo, y verde encima.'],
+    ['Flujo neto', 'Disponible + órdenes abiertas (si el archivo de artículos las trae). Las fuentes no traen pedidos de clientes, así que no se resta demanda calificada.'],
+    ['Sugerido', 'Cuando el flujo neto cae en amarillo o rojo: lo que falta para llegar al tope verde, redondeado al lote mínimo.'],
+    ['Historial', 'Con el historial diario de existencias (por ejemplo, el contable del ERP de cada día) se ve en qué zona estuvo cada artículo cada día, contra su amortiguador de hoy.'],
+    ['Parámetros', 'Lead time por defecto, ciclo de pedido y factores de lead time y variabilidad. Son valores de trabajo para empezar: defina los perfiles con su equipo.'],
+  ]],
   fuentes: ['Fuentes y calidad', [
     ['Cortes por fuente', 'Archivo usado, fecha y cómo se validó.'],
         ['Ventas', 'Cobertura de fechas y superposición entre archivos (cada día se toma del archivo que más líneas trae).'],
     ['ERP y ubicaciones', 'Consistencia del valor contable y cuántas ubicaciones son válidas, excepciones o no están en el maestro.'],
   ]],
 };
-const ORDEN = ['resumen', 'acciones', 'demanda', 'antiguedad', 'estados', 'mapa', 'distribucion', 'slotting', 'fuentes', 'general'];
+const ORDEN = ['resumen', 'acciones', 'demanda', 'antiguedad', 'estados', 'mapa', 'distribucion', 'slotting', 'ddmrp', 'fuentes', 'general'];
 
 export function instalarAyuda(vistaActual) {
   const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

@@ -12,8 +12,9 @@ Al entrar, el asistente **Conectar fuentes** lo guía paso a paso:
 2. Inventario (obligatorio).
 3. Ubicaciones.
 4. Artículos.
-5. Salidas.
-6. Revisar y procesar.
+5. Historial diario de existencias.
+6. Salidas.
+7. Revisar y procesar.
 
 En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una carpeta se unen todos los archivos legibles, también los de subcarpetas.
 
@@ -27,7 +28,8 @@ En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una
 |---|---|---|
 | Inventario por ubicación | Sí | Artículo*, Ubicación*, Cantidad*, Descripción, Área, Estado, LPN, Fecha de recepción, Fecha FIFO, Caducidad, Último movimiento |
 | Ubicaciones (visualización de ubicaciones del WMS) | No | Ubicación*, Área, Alto / Largo / Ancho (cm), Zona de recogida (picking / reserva), Estado, Fecha de conteo |
-| Artículos / contable | No | Artículo*, Costo, Valor, Saldos, Sublínea, Marca, Peso, Volumen |
+| Artículos / contable | No | Artículo*, Costo, Valor, Saldos, Sublínea, Marca, Peso, Volumen, Lead time, Lote mínimo, Órdenes abiertas |
+| Historial diario de existencias | No, una foto por día | Artículo*, Cantidad*, Disponible. Por ejemplo, el contable del ERP de cada día. La fecha sale del nombre del archivo y los días ya leídos se guardan resumidos. |
 | Ventas y traslados (salidas) | No | Fecha*, Artículo*, Cantidad* |
 
 - **Archivos sin fila de encabezado:** ponga 0 en "Fila del encabezado" y elija las columnas por número. Si hay filas de título antes del encabezado, indique en qué fila está.
@@ -40,8 +42,13 @@ En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una
 - Resumen operativo, cola de acciones, demanda y cobertura, antigüedad e inventario por estado.
 - **Gemelo 3D:**
   - Detecta el formato del código de ubicación y arma las áreas automáticamente.
+  - Una guía paso a paso lo acompaña a armar el layout: formato, muelles y destello, medidas, ubicación de las áreas y ajustes finos.
   - La distribución se ajusta en "Distribución física" y se guarda por bodega.
   - Incluye recorrido a pie y calificación oro / plata / bronce de las ubicaciones.
+- **DDMRP:**
+  - Amortiguador por artículo: zonas roja, amarilla y verde a partir del consumo promedio diario, el lead time y la variabilidad.
+  - Posición de flujo neto, órdenes sugeridas e historial de la existencia contra el amortiguador.
+  - Los factores se ajustan en la misma pestaña.
 - **Slotting:**
   - Calidad, cobertura de las posiciones de picking y tareas de reubicación.
   - Ahorro estimado para picking por ondas, medido hacia las zonas de destelle y empaque que se configuren.

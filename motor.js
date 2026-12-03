@@ -48,6 +48,14 @@ export const CAMPOS = {
     peso_u: ['peso'],
     vol_u: ['volumen'],
     f_alta: ['fecha alta', 'f alta', 'fecha de creacion'],
+    lt: ['lead time', 'tiempo de reposicion', 'tiempo de entrega', 'dias de entrega', 'plazo de entrega', 'lt'],
+    moq: ['lote minimo', 'cantidad minima', 'minimo de compra', 'moq'],
+    en_orden: ['ordenes abiertas', 'en transito', 'pedido abierto', 'cantidad en orden', 'en orden', 'por recibir'],
+  },
+  historial: {
+    sku: ['articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
+    qty: ['total libros', 'saldo total', 'existencia', 'cantidad', 'saldo', 'stock'],
+    disp: ['saldos disponible', 'saldo disponible', 'disponible'],
   },
   salidas: {
     fecha: ['f contable', 'fecha contable', 'fecha de envio', 'f/h envio', 'fecha', 'date'],
@@ -55,7 +63,7 @@ export const CAMPOS = {
     qty: ['cantidad', 'cant env', 'qty', 'unidades'],
   },
 };
-export const REQUERIDOS = { inventario: ['sku', 'ubic', 'qty'], maestro: ['cod'], articulos: ['sku'], salidas: ['fecha', 'sku', 'qty'] };
+export const REQUERIDOS = { inventario: ['sku', 'ubic', 'qty'], maestro: ['cod'], articulos: ['sku'], historial: ['sku', 'qty'], salidas: ['fecha', 'sku', 'qty'] };
 
 export const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -210,6 +218,28 @@ async function leerVarios(lista, msg, avance) {
   }
   return out;
 }
+// Fotos de inventario de días anteriores: se guardan resumidas por artículo, así cada día solo se lee el archivo nuevo.
+const idb = () => new Promise((ok, mal) => { const r = indexedDB.open('tablero-cedi', 1); r.onupgradeneeded = () => r.result.createObjectStore('datos'); r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error); });
+async function cacheFoto(clave, valor) {
+  if (typeof indexedDB === 'undefined') return null;
+  const db = await idb(), t = db.transaction('datos', valor === undefined ? 'readonly' : 'readwrite'), s = t.objectStore('datos');
+  return new Promise((ok) => { if (valor === undefined) { const r = s.get(clave); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null); } else { s.put(valor, clave); t.oncomplete = () => ok(valor); t.onerror = () => ok(null); } });
+}
+/** Existencia total y disponible por artículo de una foto diaria (uno o varios archivos del mismo día, sin ubicaciones). */
+async function resumirFoto(lista, avance, msg) {
+  const tot = new Map();
+  for (const x of lista) {
+    const clave = ['foto', x.file.name, x.file.size, x.file.lastModified, JSON.stringify(x.conf)].join('|');
+    let r = await cacheFoto(clave);
+    if (!r) { const m = new Map(), conDisp = x.conf.mapeo.disp != null;
+      await leer(x.file, x.conf, p => avance(msg, p), (o) => { const sku = txt(o.sku), q = num(o.qty) || 0, d = conDisp ? num(o.disp) || 0 : q; if (!sku || (q <= 0 && d <= 0)) return;
+        const v = m.get(sku) || [0, 0]; v[0] += q; v[1] += d; m.set(sku, v); });
+      r = [...m]; await cacheFoto(clave, r); }
+    for (const [sku, [t, d]] of r) { const v = tot.get(sku) || [0, 0]; v[0] += t; v[1] += d; tot.set(sku, v); }
+  }
+  return tot;
+}
+
 const nombres = (lista) => lista.length > 1 ? `${lista.length} archivos (${lista.map(x => x.file.name).join(', ')})` : lista[0].file.name;
 
 /** archivos: { inventario: [{file, conf}], maestro: [...], articulos: [...], salidas: [...], corte, corteArticulos }; cada fuente puede traer
@@ -266,7 +296,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
     const a = archivos.articulos, filas = await leerVarios(a, 'Leyendo artículos…', avance), corteA = archivos.corteArticulos || corte;
     for (const r of filas) { const sku = txt(r.sku); if (!sku || art.has(sku)) continue;
       const o = { costo: num(r.costo), valor: num(r.valor), erp_total: num(r.erp_total), erp_disp: num(r.erp_disp), erp_reserv: num(r.erp_reserv), erp_restr: num(r.erp_restr),
-        sublinea: txt(r.sublinea), marca: txt(r.marca), fam: txt(r.fam), peso_u: num(r.peso_u), vol_u: num(r.vol_u), f_alta: fecha(r.f_alta, 'dmy') };
+        sublinea: txt(r.sublinea), marca: txt(r.marca), fam: txt(r.fam), peso_u: num(r.peso_u), vol_u: num(r.vol_u), f_alta: fecha(r.f_alta, 'dmy'), lt: num(r.lt), moq: num(r.moq), en_orden: num(r.en_orden) };
       if (o.valor == null && o.costo != null && o.erp_total != null) o.valor = o.costo * o.erp_total;
       art.set(sku, o); }
     const conWms = [...art.keys()].filter(s => G.has(s));
@@ -306,8 +336,8 @@ export async function construir(archivos, cfg, avance = () => {}) {
     const salidas = []; for (const [i, a] of porArchivo.entries()) for (const o of a.ag.values()) if (duenio.get(o.fecha).i === i) salidas.push(o);
     if (salidas.length) {
       const corteV = salidas.reduce((m, o) => o.fecha > m ? o.fecha : m, ''), ini30 = sumarDias(corteV, -29), ini90 = sumarDias(corteV, -89), prevIni = sumarDias(corteV, -59), prevFin = sumarDias(ini30, -1);
-      for (const o of salidas) { const g = L[o.sku] || (L[o.sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null });
-        if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty;
+      for (const o of salidas) { const g = L[o.sku] || (L[o.sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 });
+        if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; }   // cada (artículo, día) es único: un día pertenece a un solo archivo if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty;
         if (!g.ult || o.fecha > g.ult) g.ult = o.fecha; }
       const dias = [...new Set(salidas.map(o => o.fecha))].sort(), inter = []; let a0 = dias[0], p = dias[0];
       for (const d of dias.slice(1)) { if (diasEntre(d, p) > 3) { inter.push([a0, p]); a0 = d; } p = d; } inter.push([a0, p]);
@@ -359,7 +389,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
   avance('Armando el tablero…', 1);
   const gs = [...G.values()].sort((a, b) => a.sku < b.sku ? -1 : 1), idxItem = new Map(gs.map((g, i) => [g.sku, i])), idxUb = new Map(ub.map((u, i) => [u.cod, i]));
   const items = {}, cols = ['sku', 'desc', 'clase', 'fam', 'tipo_utlz', 'sublinea', 'marca', 'f_alta', 'exist', 'n_ubic', 'n_part', 'q_disp', 'q_recog', 'q_rest', 'q_carga', 'q_caduc', 'q_novend', 'q_otro', 'q_retenido',
-    'edad_max', 'edad_min', 'edad_prom', 'q_fecha', 'q_sin_fecha', 'q_fifo', 'q_cad', 'q_vencido', 'venc_min', 'mov_min', 'r0', 'r1', 'r2', 'r3', 'r4', 'v30', 'v90', 'vprev30', 'l30', 'l90', 'peso_u', 'vol_u', 'ult_venta', 'ult_fuente', 'erp_total', 'erp_disp', 'erp_reserv', 'erp_restr', 'costo', 'valor'];
+    'edad_max', 'edad_min', 'edad_prom', 'q_fecha', 'q_sin_fecha', 'q_fifo', 'q_cad', 'q_vencido', 'venc_min', 'mov_min', 'r0', 'r1', 'r2', 'r3', 'r4', 'v30', 'v90', 'vprev30', 'l30', 'l90', 'peso_u', 'vol_u', 'ult_venta', 'ult_fuente', 'erp_total', 'erp_disp', 'erp_reserv', 'erp_restr', 'costo', 'valor', 'lt', 'moq', 'en_orden', 'cv90'];
   for (const c of cols) items[c] = [];
   const hayV = ventasInfo.disponible;
   for (const g of gs) { const a = art.get(g.sku) || {}, l = L[g.sku];
@@ -368,7 +398,8 @@ export async function construir(archivos, cfg, avance = () => {}) {
       q_fifo: g.q_fifo, q_cad: g.q_cad, q_vencido: g.q_vencido, venc_min: g.venc_min, mov_min: g.mov_min,
       v30: hayV ? (l ? l.v30 : 0) : null, v90: hayV ? (l ? l.v90 : 0) : null, vprev30: hayV ? (l ? l.vprev30 : 0) : null, l30: hayV ? (l ? l.l30 : 0) : null, l90: hayV ? (l ? l.l90 : 0) : null,
       peso_u: a.peso_u ?? null, vol_u: a.vol_u ?? null, ult_venta: l ? l.ult : null, ult_fuente: l ? 'Archivos de salidas cargados' : null,
-      erp_total: a.erp_total ?? null, erp_disp: a.erp_disp ?? null, erp_reserv: a.erp_reserv ?? null, erp_restr: a.erp_restr ?? null, costo: a.costo ?? null, valor: a.valor ?? null };
+      erp_total: a.erp_total ?? null, erp_disp: a.erp_disp ?? null, erp_reserv: a.erp_reserv ?? null, erp_restr: a.erp_restr ?? null, costo: a.costo ?? null, valor: a.valor ?? null, lt: a.lt ?? null, moq: a.moq ?? null, en_orden: a.en_orden ?? null,
+      cv90: l && l.v90 > 0 ? Math.sqrt(Math.max(0, l.sq90 / 90 - (l.v90 / 90) ** 2)) / (l.v90 / 90) : null };   // variabilidad de la demanda diaria (90 días de calendario, sin venta = 0)
     for (const c of CATEGORIAS) v['q_' + c.toLowerCase()] = g.q[c] || 0;
     g.r.forEach((q, k) => v['r' + k] = q);
     for (const c of cols) items[c].push(v[c] ?? null); }
@@ -390,7 +421,15 @@ export async function construir(archivos, cfg, avance = () => {}) {
     clasificacion: { M: gs.length, F: 0, P: 0, manual: 0, regla: 'Todos los artículos del inventario se analizan con sus salidas.' },
     config: { estados_disponibles: cfg.estadosDisponibles, areas_no_vendibles: cfg.areasNoVendibles, minutos_actualizacion: 0, leer_archivos_solo_nube: false, dias_tolerancia_hueco_ventas: 2 },
     serie_global_90d: serie, cortes_distintos: true, web: true };
-  return { paquete: { meta, items, ubic, det }, diarias };
+  // ---------- historial de existencias por artículo (una foto por día, p. ej. el contable del ERP): base de DDMRP.
+  // Sin fuente de historial queda un solo punto: el inventario actual.
+  const porFecha = new Map(), H = (archivos.historial || []).filter(x => x.fecha), fechasH = [...new Set(H.map(x => x.fecha))].sort();
+  for (const [k, f] of fechasH.entries()) porFecha.set(f, await resumirFoto(H.filter(x => x.fecha === f), avance, `Historial: día ${k + 1} de ${fechasH.length} (${f})…`));
+  if (!porFecha.size) { const actual = new Map(); for (const x of w) { const v = actual.get(x.sku) || [0, 0]; v[0] += x.qty; if (x.cat === 'DISP') v[1] += x.qty; actual.set(x.sku, v); } porFecha.set(corte, actual); }
+  const hf = [...porFecha.keys()].sort(), hs = [...new Set([...porFecha.values()].flatMap(m => [...m.keys()]))].sort();
+  const historial = { fechas: hf, sku: hs, total: hs.map(s => hf.map(f => { const v = porFecha.get(f).get(s); return v ? v[0] : 0; })), disp: hs.map(s => hf.map(f => { const v = porFecha.get(f).get(s); return v ? v[1] : 0; })) };
+  meta.historial = { fotos: hf.length, desde: hf[0], hasta: hf.at(-1) };
+  return { paquete: { meta, items, ubic, det }, diarias, historial };
 }
 
 // ---------------------------------------------------------------- mensajes del hilo principal

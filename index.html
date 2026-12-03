@@ -25,6 +25,7 @@
   <button data-v="estados">Inventario por estado</button>
   <button data-v="mapa">Gemelo 3D</button>
   <button data-v="slotting">Slotting</button>
+  <button data-v="ddmrp">DDMRP</button>
   <button data-v="fuentes">Fuentes y calidad</button>
 </nav>
 
@@ -99,6 +100,7 @@
     <aside class="mapa-panel" id="mPanel"></aside>
   </section>
   <section id="v-slotting" class="vista" hidden></section>
+  <section id="v-ddmrp" class="vista" hidden></section>
   <section id="v-fuentes" class="vista" hidden></section>
 </main>
 
@@ -128,19 +130,28 @@
 <dialog id="dlgDistrib">
   <form method="dialog" class="dlg ancho" style="width:1100px">
     <h2>Distribución física del mapa · bodega <span id="dBodega"></span></h2>
+    <div class="guia-g"><ol class="pasos" id="gPasos"></ol><p class="nota" id="gTexto"></p></div>
+    <div class="paso-g" data-t="Formato del código" data-guia="Primero, cómo se leen sus códigos de ubicación. Pulse “Detectar desde los códigos” y revise abajo cuántas ubicaciones se reconocen: deberían ser casi todas. Si no, ajuste el formato (A área, R rack, M módulo, N nivel, P posición).">
     <h3>Formato del código de ubicación</h3>
     <p class="nota-mini">Cada bodega (el nombre que se da al cargar datos) tiene su propia distribución; una bodega nueva detecta sola su formato y se arma automáticamente. Letras: <b>A</b> área, <b>R</b> rack o pasillo, <b>M</b> módulo o columna, <b>N</b> nivel, <b>P</b> posición. Repetidas fijan el ancho (<code>AARRMMNNPP</code> = 0102030405); con <b>+</b> el largo es libre (<code>A+-R+-M+-N+</code> = 2-15-3-1). <code>?</code> un carácter cualquiera, <code>*</code> cualquier tramo, <code>'CD'</code> texto fijo. Rack, módulo, nivel y posición pueden ser números o letras (A = 1, B = 2…); lo que no esté vale 1.</p>
     <div class="rejilla-form">
       <label>Formato<input id="dMascara" style="font-family:monospace"></label>
       <label>&nbsp;<button type="button" id="dDetectar">Detectar desde los códigos</button></label>
       <label><span><input type="checkbox" id="dModulas" style="width:auto"> Tiene Modulas (códigos MOD00000)</span></label>
+    </div>
+    <p class="nota-mini" id="dFormatoRes"></p>
+    </div>
+    <div class="paso-g" data-t="Muelles y destello" data-guia="¿Por dónde sale la mercancía? Indique el área donde están los muelles y cuántas puertas tiene, y las zonas de destelle y empaque si recogen por ondas. De ahí se mide la cercanía para las medallas oro, plata y bronce y el ahorro del slotting.">
+    <h3>Muelles de cargue</h3>
+    <div class="rejilla-form">
       <label>Área de muelles (salida) · vacío = sin muelles<input id="dMuelleArea"></label>
       <label>N.º de puertas de muelle<input type="number" min="1" step="1" id="dMuelleN"></label>
     </div>
-    <p class="nota-mini" id="dFormatoRes"></p>
     <h3>Zonas de destelle y empaque (picking por ondas)</h3>
     <p class="nota-mini">Una línea por zona: <code>Nombre: áreas entre las que queda: palabras</code>. Un artículo va a la primera zona cuya palabra esté en su sublínea o al inicio de su descripción; el resto va a la zona sin palabras. Ej.: <code>Voluminosos: 12, 14: Colchón, Nevera</code> y <code>General: 10, 11</code>. Vacío = sin destelle (no se calculan rutas por onda).</p>
     <textarea id="dDestellos" rows="3" style="width:100%;font-family:monospace"></textarea>
+    </div>
+    <div class="paso-g" data-t="Medidas de los racks" data-guia="Mida un módulo típico de su bodega: fondo del rack, pasillo libre, frente de un módulo de 2 y de 3 posiciones y alto por nivel. Con eso el gemelo dibuja cada área a escala.">
     <h3>Medidas</h3>
     <p class="nota-mini">Medidas típicas de rack selectivo; ajústelas a su bodega. Los cambios se guardan en este navegador, por bodega.</p>
     <div class="rejilla-form">
@@ -148,23 +159,28 @@
       <label>Pasillo libre (m)<input type="number" step="0.05" id="dPasillo"></label>
       <label>Frente, 2 posiciones (m)<input type="number" step="0.05" id="dAncho2"></label>
       <label>Frente, 3 posiciones (m)<input type="number" step="0.05" id="dAncho3"></label>
-      <label>Frente, otros módulos (m) · provisional<input type="number" step="0.05" id="dAnchoOtro"></label>
+      <label>Frente, otros módulos (m)<input type="number" step="0.05" id="dAnchoOtro"></label>
       <label>Altura indicada (m)<input type="number" step="0.05" id="dAltura"></label>
-      <label>Interpretación de la altura · provisional<select id="dModo"><option value="porNivel">1,5 m por nivel</option><option value="total">1,5 m toda la estantería</option></select></label>
-      <label>Ancho de los módulos<select id="dFuente"><option value="regla">Regla confirmada (2,4 / 2,6 m)</option><option value="maestro">Anchuras del maestro WMS</option></select></label>
+      <label>Interpretación de la altura<select id="dModo"><option value="porNivel">1,5 m por nivel</option><option value="total">1,5 m toda la estantería</option></select></label>
+      <label>Ancho de los módulos<select id="dFuente"><option value="regla">Regla de frentes (2 y 3 posiciones)</option><option value="maestro">Anchuras del maestro de ubicaciones</option></select></label>
     </div>
+    </div>
+    <div class="paso-g" data-t="Ubicar las áreas" data-guia="Ponga cada área donde está en el plano: X y Z son metros desde una esquina de la bodega hasta el inicio del módulo 01 del área, y Giro la orienta. Pulse “Guardar y aplicar” para verla y vuelva aquí a corregir; también puede arrastrar el mapa para comparar con el plano.">
     <h3>Origen, orientación y escala por área</h3>
     <p class="nota-mini"><b>Espejo:</b> “Espejo módulos” invierte el sentido longitudinal (el módulo 01 pasa al otro extremo); “Espejo racks” pasa la pared y el rack 00 al lado opuesto. El espejo gira sobre el origen del área (inicio del módulo 01, pared del rack 00), así las áreas que comparten ejes (30, 35, 36) siguen alineadas; después ajuste X o Z si el área queda desplazada.</p>
     <table class="tabla compacta" id="dAreas"></table>
+    </div>
+    <div class="paso-g" data-t="Ajustes finos (opcional)" data-guia="Solo si algunos racks no se parecen al resto: módulos de otro tamaño, racks que siguen a lo largo de otros o áreas que el WMS registra en un solo nivel. Si no aplica, pulse “Guardar y aplicar”.">
     <h3>Remodulación por rangos (tamaños distintos dentro de una misma área)</h3>
     <p class="nota-mini">Cada fila aplica a un área, unos racks (“1-7”, “1,3,5”; vacío = todos) y, si quiere, unos módulos (“10-20”). Deje vacío lo que no cambia. Frente, fondo, alto de nivel y posiciones cambian el dibujo de lo existente; <b>N.º niveles y N.º módulos</b> dibujan la estructura propuesta (los módulos nuevos en naranja) y las ubicaciones actuales que no caben quedan marcadas “fuera de la estructura propuesta”. <b>Pasillo antes</b> es el pasillo libre antes del rack indicado (aplica en los racks impares, que inician un bloque). <b>Posiciones por fila</b>: para áreas donde el WMS registra un solo nivel con muchas posiciones (37 y 39), reparte la posición en filas hacia arriba (fila = (posición − 1) ÷ posiciones por fila); en ese caso “Alto nivel” es el alto de cada fila (si se deja vacío, 0,25 m). <b>Numeración</b> y <b>Posición 01</b> definen la lógica: si la 02 queda al lado de la 01 es “fila por fila”; si queda encima o debajo, “columna por columna”. Si dos filas tocan el mismo rack, gana la de más abajo; la corrección de un módulo puntual gana sobre todas. La columna de la derecha compara ubicaciones de hoy con las de la propuesta.</p>
     <div style="overflow:auto"><table class="tabla compacta" id="dReglas"></table></div>
     <div class="fila botones"><button type="button" id="dReglaNueva">+ Agregar regla</button></div>
     <h3>Grupos de racks dentro de un área</h3>
-    <p class="nota-mini">Para racks del mismo área que físicamente siguen a lo largo de otros (ej. área 31: R01–R07 de canastas a continuación de R08–R11). Racks: “1-7” o “1,2,5”. Mover X / Z en metros; “Espejo módulos” invierte el sentido de sus módulos; “Invertir orden racks” da vuelta el orden del grupo.</p>
+    <p class="nota-mini">Para racks del mismo área que físicamente siguen a lo largo de otros (por ejemplo, racks 1 a 7 que siguen a continuación de los racks 8 a 11). Racks: “1-7” o “1,2,5”. Mover X / Z en metros; “Espejo módulos” invierte el sentido de sus módulos; “Invertir orden racks” da vuelta el orden del grupo.</p>
     <table class="tabla compacta" id="dGrupos"></table>
     <div class="fila botones"><button type="button" id="dGrupoNuevo">+ Agregar grupo</button></div>
-    <div class="fila botones"><button value="ok" id="dGuardar">Guardar y aplicar</button><button type="button" id="dReset" title="Vuelve a armar la bodega automáticamente desde sus códigos; conserva el formato, Modulas y muelles">Regenerar bodega desde cero</button><button value="x">Cancelar</button></div>
+    </div>
+    <div class="fila botones"><button type="button" id="gAtras">Atrás</button><button type="button" id="gSig">Siguiente</button><button type="button" id="gTodo">Ver todo de una vez</button><span style="flex:1"></span><button value="ok" id="dGuardar">Guardar y aplicar</button><button type="button" id="dReset" title="Vuelve a armar la bodega automáticamente desde sus códigos; conserva el formato, Modulas y muelles">Regenerar bodega desde cero</button><button value="x">Cancelar</button></div>
   </form>
 </dialog>
 

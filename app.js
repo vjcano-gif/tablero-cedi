@@ -2,6 +2,7 @@
 import './datos_local.js';   // primero: responde las llamadas /api/* desde este navegador
 import { crearMapa } from './mapa.js';
 import { instalarCarga } from './carga.js';
+import { crearDDMRP } from './ddmrp.js';
 import { instalarAyuda } from './ayuda.js';
 import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, firmaFormato, claseCob, P_SLOT, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
 
@@ -664,7 +665,7 @@ export async function abrirItem(i) {
 }
 
 // ------------------------------------------------------------------ navegación y arranque
-const VISTAS = { slotting: vSlotting, resumen: vResumen, acciones: vAcciones, demanda: vDemanda, antiguedad: vAntiguedad, estados: vEstados, fuentes: vFuentes, mapa: () => E.mapa.mostrar() };
+const VISTAS = { ddmrp: () => E.ddmrp.mostrar(), slotting: vSlotting, resumen: vResumen, acciones: vAcciones, demanda: vDemanda, antiguedad: vAntiguedad, estados: vEstados, fuentes: vFuentes, mapa: () => E.mapa.mostrar() };
 export function ir(v) {
   E.vista = v;
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('activa', b.dataset.v === v));
@@ -707,6 +708,7 @@ async function iniciar() {
   }
   cabecera(); parametros();
   instalarAyuda(() => E.vista);
+  E.ddmrp = crearDDMRP({ E, $, esc, N, nf1, fechaCorta, abrirItem });
   E.mapa = crearMapa(E, { abrirItem, N, nf1, esc, fechaCorta, CLASES, calidad, fraseTarea, reindexar });
   document.querySelectorAll('#nav button').forEach(b => b.onclick = () => ir(b.dataset.v));
   $('#cajonCerrar').onclick = () => $('#cajon').hidden = true;

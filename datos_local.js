@@ -14,9 +14,9 @@ let cache = null;   // { paquete, diarias, porSku }
 async function datos() {
   if (cache) return cache;
   const paquete = await leer('paquete'); if (!paquete) return null;
-  const diarias = (await leer('diarias')) || [], porSku = new Map();
+  const diarias = (await leer('diarias')) || [], historial = (await leer('historial')) || null, porSku = new Map();
   for (const [sku, f, q] of diarias) { let l = porSku.get(sku); if (!l) porSku.set(sku, l = []); l.push([f, q]); }
-  return cache = { paquete, diarias, porSku };
+  return cache = { paquete, diarias, porSku, historial };
 }
 export function olvidarCache() { cache = null; }
 
@@ -45,5 +45,6 @@ window.fetch = async (url, op = {}) => {
   if (ruta === 'estado') return json({ ejecutando: false, firma: d && d.paquete.meta.firma, ultimo_intento: d && d.paquete.meta.generado, ultimo_resultado: d ? 'Datos cargados en este navegador' : 'Sin datos', ultima_completa: d && d.paquete.meta.generado });
   if (ruta === 'ventas') return json({ sku: u.searchParams.get('sku'), serie: (d && d.porSku.get(u.searchParams.get('sku'))) || [] });
   if (ruta === 'ondas') return json(d ? ondas(d.diarias) : { fechas: [], sku: [], dias: [] });
+  if (ruta === 'historial') return json((d && d.historial) || { fechas: [], sku: [], total: [], disp: [] });
   return json({ error: 'No disponible en la versión web' }, 404);
 };
