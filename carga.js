@@ -15,7 +15,7 @@ const NOMBRES = { sku: 'Artículo', desc: 'Descripción', ubic: 'Ubicación', ar
   retencion: 'En retención (sí/no)', f_rec: 'Fecha de recepción', f_fifo: 'Fecha FIFO', f_cad: 'Fecha de caducidad', f_mov: 'Último movimiento', est_ubic: 'Estado de la ubicación',
   cod: 'Ubicación', estado_m: 'Estado de la ubicación', alto: 'Alto (cm)', largo: 'Largo / fondo (cm)', ancho: 'Ancho / frente (cm)', acceso: 'Acceso', categoria: 'Tipo de ubicación',
   zona_rec: 'Zona de recogida', f_conteo: 'Fecha de conteo', costo: 'Costo unitario', valor: 'Valor', erp_total: 'Saldo contable', erp_disp: 'Saldo disponible', erp_reserv: 'Saldo reservado',
-  erp_restr: 'Saldo restringido', disp: 'Disponible', lt: 'Lead time (días)', moq: 'Lote mínimo', en_orden: 'Órdenes abiertas / en tránsito', sublinea: 'Sublínea / categoría', marca: 'Marca', fam: 'Familia', peso_u: 'Peso unitario', vol_u: 'Volumen unitario', f_alta: 'Fecha de alta', fecha: 'Fecha' };
+  erp_restr: 'Saldo restringido', disp: 'Disponible', solic: 'Cantidad solicitada', fecha_dem: 'Fecha de demanda', lt: 'Lead time (días)', moq: 'Lote mínimo', en_orden: 'Órdenes abiertas / en tránsito', sublinea: 'Sublínea / categoría', marca: 'Marca', fam: 'Familia', peso_u: 'Peso unitario', vol_u: 'Volumen unitario', f_alta: 'Fecha de alta', fecha: 'Fecha' };
 
 let worker = null, sec = 0; const pend = new Map();
 function llamar(op, args, alAvance) {
@@ -51,6 +51,12 @@ export function instalarCarga() {
     const op = (sel) => `<option value="">—</option>` + enc.map((c, j) => `<option value="${j}" ${String(sel) === String(j) ? 'selected' : ''}>${esc(c)}</option>`).join('');
     const ej = (j) => j === '' || j == null ? '' : V.filas.map(f => f[j]).filter(v => v != null && v !== '').slice(0, 2).map(v => esc(v instanceof Date ? v.toISOString().slice(0, 10) : v)).join(' · ');
     const filtros = k === 'salidas' ? `<div class="nota-mini" style="margin-top:6px">Filtros (opcional): solo las filas cuyo valor en la columna esté en la lista (separados por coma). Ej.: Unidad de negocio = MI_BODEGA · Motivo = VENTA, TRASLADO · Estado = 70 (enviado). En un archivo de estado de pedidos, use la fecha y la cantidad <b>enviadas</b> y filtre por el estado de enviado.</div>
+      ${a.conf.mapeo.estado != null ? (() => { const e = a.conf.estados || {}, vistos = [...new Set(V.filas.concat(a.muestra.primeras.slice(a.conf.filaEnc + 1)).map(f => f[a.conf.mapeo.estado]).filter(v => v != null && v !== '').map(String))].sort();
+        return `<div class="nota" style="margin-top:6px"><b>Estados del pedido</b> (columna ${esc(enc[a.conf.mapeo.estado])}). Escriba qué valores son cada cosa, separados por coma. Valores vistos en las primeras filas: ${vistos.map(esc).join(', ') || '—'}.
+        <div class="rejilla-form"><label>Enviado (cuenta como demanda)<input data-est="enviado" value="${esc((e.enviado || []).join(', '))}" placeholder="ej. 70"></label>
+          <label>Pendiente (demanda calificada del DDMRP)<input data-est="pendiente" value="${esc((e.pendiente || []).join(', '))}" placeholder="ej. 20, 30, 40, 60"></label>
+          <label>Cancelado (venta no atendida)<input data-est="cancelado" value="${esc((e.cancelado || []).join(', '))}" placeholder="ej. 90, 91"></label></div>
+        <span class="nota-mini">Sin estados escritos, todo lo que tenga cantidad enviada cuenta como demanda. Pendiente y cancelado usan lo que falta por enviar (cantidad solicitada − enviada) y la fecha de demanda. No ponga además un filtro por estado: excluiría los pendientes y cancelados.</span></div>`; })() : ''}
       <label class="nota-mini"><input type="checkbox" data-sinrep ${a.conf.sinRepetidas !== false ? 'checked' : ''}> Quitar filas repetidas idénticas (algunas exportaciones repiten la misma línea; si no se quitan, la demanda se duplica)</label>
       ${[0, 1].map(n => { const f = (a.conf.filtros || [])[n] || {}; return `<div class="rejilla-form"><label>Columna<select data-filtro-col="${n}">${op(f.col)}</select></label><label>Valores<input data-filtro-val="${n}" value="${esc((f.valores || []).join(', '))}"></label></div>`; }).join('')}` : '';
     return `<details class="tarjeta" data-k="${k}" data-i="${i}" style="margin:6px 0" ${i === 0 || F.length ? 'open' : ''}>
@@ -58,7 +64,7 @@ export function instalarCarga() {
         ${F.length ? `<b style="color:#c92a2a"> · falta: ${F.map(c => NOMBRES[c]).join(', ')}</b>` : '<span style="color:#2b8a3e"> · listo</span>'}</summary>
       <div class="fila botones"><label class="nota-mini">Fila del encabezado (0 = no tiene) <input type="number" min="0" max="30" data-enc value="${a.conf.filaEnc + 1}" style="width:56px"></label> <button type="button" data-quitar>Quitar este archivo</button></div>
       <table class="tabla compacta"><thead><tr><th>Campo del tablero</th><th>Columna del archivo</th><th>Ejemplo</th></tr></thead><tbody>
-      ${Object.keys(CAMPOS[k]).map(c => `<tr><td>${esc(NOMBRES[c] || c)}${REQUERIDOS[k].includes(c) ? ' <b style="color:#c92a2a">*</b>' : ''}</td><td><select data-campo="${c}">${op(a.conf.mapeo[c])}</select></td><td class="nota-mini">${ej(a.conf.mapeo[c])}</td></tr>`).join('')}
+      ${Object.keys(CAMPOS[k]).map(c => `<tr><td>${esc(k === 'salidas' && c === 'estado' ? 'Estado del pedido' : NOMBRES[c] || c)}${REQUERIDOS[k].includes(c) ? ' <b style="color:#c92a2a">*</b>' : ''}</td><td><select data-campo="${c}">${op(a.conf.mapeo[c])}</select></td><td class="nota-mini">${ej(a.conf.mapeo[c])}</td></tr>`).join('')}
       </tbody></table>${filtros}</details>`;
   };
   const propagar = (k, a) => { for (const b of st.archivos[k] || []) if (b !== a && b.firma === a.firma) b.conf = JSON.parse(JSON.stringify(a.conf)); };
@@ -133,6 +139,7 @@ export function instalarCarga() {
       t.querySelectorAll('[data-campo]').forEach(s => s.onchange = () => { a.conf.mapeo[s.dataset.campo] = s.value === '' ? null : +s.value; propagar(k, a); pintar(); });
       t.querySelectorAll('[data-filtro-col],[data-filtro-val]').forEach(x => x.onchange = () => {
         a.conf.filtros = [0, 1].map(n => ({ col: t.querySelector(`[data-filtro-col="${n}"]`).value, valores: t.querySelector(`[data-filtro-val="${n}"]`).value.split(',').map(v => v.trim()).filter(Boolean) })); propagar(k, a); });
+      t.querySelectorAll('[data-est]').forEach(x => x.onchange = () => { a.conf.estados = { ...(a.conf.estados || {}), [x.dataset.est]: x.value.split(',').map(v => v.trim()).filter(Boolean) }; propagar(k, a); });
       const sr = t.querySelector('[data-sinrep]'); if (sr) sr.onchange = () => { a.conf.sinRepetidas = sr.checked; propagar(k, a); };
       t.querySelector('[data-enc]').onchange = (e) => { a.conf.filaEnc = Math.max(0, +e.target.value || 0) - 1; a.conf.mapeo = adivinarMapeo(k, encDe(a)); propagar(k, a); pintar(); };
       t.querySelector('[data-quitar]').onclick = () => { st.archivos[k].splice(+t.dataset.i, 1); pintar(); }; });

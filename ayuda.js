@@ -87,7 +87,7 @@ const G = {
   ]],
   ddmrp: ['DDMRP', [
     ['Amortiguador', 'Por artículo: amarillo = consumo promedio diario (ADU) × lead time; rojo = amarillo × factor de lead time × (1 + factor de variabilidad); verde = el mayor de ADU × ciclo de pedido, el rojo base y el lote mínimo. Topes: rojo, rojo + amarillo, y verde encima.'],
-    ['Flujo neto', 'Disponible + órdenes abiertas (si el archivo de artículos las trae). Las fuentes no traen pedidos de clientes, así que no se resta demanda calificada.'],
+    ['Flujo neto', 'Disponible + órdenes abiertas (si el archivo de artículos las trae) − demanda calificada: pedidos de clientes pendientes con fecha de demanda vencida o de hoy, si las salidas traen estados de pedido. Lo cancelado en 90 días se muestra aparte y se puede sumar al consumo (ADU).'],
     ['Sugerido', 'Cuando el flujo neto cae en amarillo o rojo: lo que falta para llegar al tope verde, redondeado al lote mínimo.'],
     ['Historial', 'Con el historial diario de existencias (por ejemplo, el contable del ERP de cada día) se ve en qué zona estuvo cada artículo cada día, contra su amortiguador de hoy.'],
     ['Parámetros', 'Lead time por defecto, ciclo de pedido y factores de lead time y variabilidad. Son valores de trabajo para empezar: defina los perfiles con su equipo.'],

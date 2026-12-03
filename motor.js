@@ -61,6 +61,9 @@ export const CAMPOS = {
     fecha: ['f contable', 'fecha contable', 'fecha de envio', 'f/h envio', 'fecha', 'date'],
     sku: ['articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
     qty: ['cantidad', 'cant env', 'qty', 'unidades'],
+    estado: ['estado satf', 'estado de la linea', 'estado del pedido', 'estado de linea', 'estado'],
+    solic: ['cant solic', 'cantidad solicitada', 'cantidad pedida', 'cant pedida'],
+    fecha_dem: ['f demanda', 'fecha de demanda', 'fecha del pedido', 'fecha pedido', 'fecha requerida'],
   },
 };
 export const REQUERIDOS = { inventario: ['sku', 'ubic', 'qty'], maestro: ['cod'], articulos: ['sku'], historial: ['sku', 'qty'], salidas: ['fecha', 'sku', 'qty'] };
@@ -328,17 +331,23 @@ export async function construir(archivos, cfg, avance = () => {}) {
     for (const [k, s] of archivos.salidas.entries()) {
       const msg = `Leyendo salidas ${k + 1} de ${archivos.salidas.length}: ${s.file.name}…`; avance(msg, 0);
       // se agrupa mientras se lee (archivos de varios GB): la fecha queda cruda y se interpreta al final, con todos sus valores distintos
-      const crudo = new Map(), lineasCrudo = new Map(), info = {}; let filas = 0;
+      const crudo = new Map(), lineasCrudo = new Map(), info = {}, otras = [], fechasOtras = new Set(); let filas = 0;
       const clave = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').trim().split(/[ T]/)[0];
-      await leer(s.file, s.conf, p => avance(msg, p), (r) => { filas++; const sku = txt(r.sku), q = num(r.qty), f = clave(r.fecha); if (!f) return;
+      // archivo de estado de pedidos: cada estado va a un grupo (enviado = demanda; pendiente = demanda calificada; cancelado = venta no atendida)
+      const EST = s.conf.estados || {}, enLista = (l, e) => (l || []).some(x => norm(x) === e), usaEstados = s.conf.mapeo.estado != null && (EST.enviado || []).length > 0;
+      const grupo = (v) => { const e = norm(v); return enLista(EST.enviado, e) ? 'env' : enLista(EST.pendiente, e) ? 'pend' : enLista(EST.cancelado, e) ? 'canc' : null; };
+      await leer(s.file, s.conf, p => avance(msg, p), (r) => { filas++; const g = usaEstados ? grupo(r.estado) : 'env'; if (!g) return;
+        if (g !== 'env') { const sku = txt(r.sku), sol = num(r.solic) ?? num(r.qty) ?? 0, q = Math.max(0, sol - (r.solic != null ? num(r.qty) || 0 : 0)); if (!sku || !(q > 0)) return;
+          const fd = clave(r.fecha_dem ?? r.fecha); if (fd) fechasOtras.add(fd); otras.push([g, sku, fd, q]); return; }   // lo que falta por enviar de la línea
+        const sku = txt(r.sku), q = num(r.qty), f = clave(r.fecha); if (!f) return;
         lineasCrudo.set(f, (lineasCrudo.get(f) || 0) + 1); if (!sku || !(q > 0)) return;
         const k = sku + '|' + f, o = crudo.get(k); if (o) { o.qty += q; o.lineas++; } else crudo.set(k, { sku, f, qty: q, lineas: 1 }); }, info);
-      const orden = ordenFechas([...lineasCrudo.keys()]), aFecha = new Map([...lineasCrudo.keys()].map(f => [f, fecha(/^\d+(\.\d+)?$/.test(f) ? +f : f, orden)]));
+      const todasF = [...new Set([...lineasCrudo.keys(), ...fechasOtras])], orden = ordenFechas(todasF), aFecha = new Map(todasF.map(f => [f, fecha(/^\d+(\.\d+)?$/.test(f) ? +f : f, orden)]));
       const ag = new Map(), lineasDia = new Map(); let malas = 0;
       for (const [f, n] of lineasCrudo) { const d = aFecha.get(f); if (d) lineasDia.set(d, (lineasDia.get(d) || 0) + n); else malas += n; }
       for (const o of crudo.values()) { const d = aFecha.get(o.f); if (!d) continue; const k = o.sku + '|' + d, x = ag.get(k);
         if (x) { x.qty += o.qty; x.lineas += o.lineas; } else ag.set(k, { sku: o.sku, fecha: d, qty: o.qty, lineas: o.lineas }); }
-      porArchivo.push({ archivo: s.file.name, ag, lineasDia, filas, malas, repetidas: info.repetidas });
+      porArchivo.push({ archivo: s.file.name, ag, lineasDia, filas, malas, repetidas: info.repetidas, otras: otras.map(([g, sku, fd, q]) => [g, sku, fd ? aFecha.get(fd) || null : null, q]), estados: usaEstados ? EST : null });
     }
     const duenio = new Map(); for (const [i, a] of porArchivo.entries()) for (const [f, n] of a.lineasDia) { const d = duenio.get(f); if (!d || n > d.n) duenio.set(f, { i, n }); }
     const salidas = []; for (const [i, a] of porArchivo.entries()) for (const o of a.ag.values()) if (duenio.get(o.fecha).i === i) salidas.push(o);
@@ -347,6 +356,12 @@ export async function construir(archivos, cfg, avance = () => {}) {
       for (const o of salidas) { const g = L[o.sku] || (L[o.sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 });
         if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; }   // cada (artículo, día) es único: un día pertenece a un solo archivo if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty;
         if (!g.ult || o.fecha > g.ult) g.ult = o.fecha; }
+      // pedidos pendientes (demanda calificada: ya vencidos o para el corte) y cancelados de los últimos 90 días
+      const nuevoL = (sku) => L[sku] || (L[sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 }); let pendT = 0, califT = 0, cancT = 0, lcancT = 0;
+      for (const a of porArchivo) for (const [g, sku, f, q] of a.otras) { const x = nuevoL(sku);
+        if (g === 'pend') { x.pend = (x.pend || 0) + q; pendT += q; if (!f || f <= corteV) { x.calif = (x.calif || 0) + q; califT += q; } }
+        else if (f && f >= ini90 && f <= corteV) { x.canc90 = (x.canc90 || 0) + q; x.lcanc90 = (x.lcanc90 || 0) + 1; cancT += q; lcancT++; } }
+      const resumenEstados = { pendiente: pendT, calificada: califT, cancelado90: cancT, lineasCanceladas90: lcancT, archivos: porArchivo.filter(a => a.estados).map(a => ({ archivo: a.archivo, ...a.estados })) };
       const dias = [...new Set(salidas.map(o => o.fecha))].sort(), inter = []; let a0 = dias[0], p = dias[0];
       for (const d of dias.slice(1)) { if (diasEntre(d, p) > 3) { inter.push([a0, p]); a0 = d; } p = d; } inter.push([a0, p]);
       const cubre = (a, b) => inter.some(([i, f]) => i <= sumarDias(a, 2) && f >= b);
@@ -361,6 +376,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
         evidencia_historica: null, unidad: 'La del archivo de salidas.',
         archivos: porArchivo.map(a => ({ archivo: a.archivo, filas: a.filas, duplicadas_exactas: a.repetidas, fechas_invalidas: a.malas, dias_usados: [...a.lineasDia.keys()].filter(f => duenio.get(f).i === porArchivo.indexOf(a)).length })),
         traslados: { archivos: [], lineas_ventana: 0, posteriores_al_corte: 0, desde: null, hasta: null, unidades_90d: 0, ventas_90d: 0 },
+        estados: resumenEstados,
         v90_total_universo_con_stock: [...G.keys()].reduce((t, s) => t + (L[s] ? L[s].v90 : 0), 0) };
     }
   }
@@ -397,7 +413,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
   avance('Armando el tablero…', 1);
   const gs = [...G.values()].sort((a, b) => a.sku < b.sku ? -1 : 1), idxItem = new Map(gs.map((g, i) => [g.sku, i])), idxUb = new Map(ub.map((u, i) => [u.cod, i]));
   const items = {}, cols = ['sku', 'desc', 'clase', 'fam', 'tipo_utlz', 'sublinea', 'marca', 'f_alta', 'exist', 'n_ubic', 'n_part', 'q_disp', 'q_recog', 'q_rest', 'q_carga', 'q_caduc', 'q_novend', 'q_otro', 'q_retenido',
-    'edad_max', 'edad_min', 'edad_prom', 'q_fecha', 'q_sin_fecha', 'q_fifo', 'q_cad', 'q_vencido', 'venc_min', 'mov_min', 'r0', 'r1', 'r2', 'r3', 'r4', 'v30', 'v90', 'vprev30', 'l30', 'l90', 'peso_u', 'vol_u', 'ult_venta', 'ult_fuente', 'erp_total', 'erp_disp', 'erp_reserv', 'erp_restr', 'costo', 'valor', 'lt', 'moq', 'en_orden', 'cv90'];
+    'edad_max', 'edad_min', 'edad_prom', 'q_fecha', 'q_sin_fecha', 'q_fifo', 'q_cad', 'q_vencido', 'venc_min', 'mov_min', 'r0', 'r1', 'r2', 'r3', 'r4', 'v30', 'v90', 'vprev30', 'l30', 'l90', 'peso_u', 'vol_u', 'ult_venta', 'ult_fuente', 'erp_total', 'erp_disp', 'erp_reserv', 'erp_restr', 'costo', 'valor', 'lt', 'moq', 'en_orden', 'cv90', 'pend', 'dem_calif', 'canc90', 'lcanc90'];
   for (const c of cols) items[c] = [];
   const hayV = ventasInfo.disponible;
   for (const g of gs) { const a = art.get(g.sku) || {}, l = L[g.sku];
@@ -407,6 +423,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
       v30: hayV ? (l ? l.v30 : 0) : null, v90: hayV ? (l ? l.v90 : 0) : null, vprev30: hayV ? (l ? l.vprev30 : 0) : null, l30: hayV ? (l ? l.l30 : 0) : null, l90: hayV ? (l ? l.l90 : 0) : null,
       peso_u: a.peso_u ?? null, vol_u: a.vol_u ?? null, ult_venta: l ? l.ult : null, ult_fuente: l ? 'Archivos de salidas cargados' : null,
       erp_total: a.erp_total ?? null, erp_disp: a.erp_disp ?? null, erp_reserv: a.erp_reserv ?? null, erp_restr: a.erp_restr ?? null, costo: a.costo ?? null, valor: a.valor ?? null, lt: a.lt ?? null, moq: a.moq ?? null, en_orden: a.en_orden ?? null,
+      pend: l && l.pend ? l.pend : (hayV ? 0 : null), dem_calif: l && l.calif ? l.calif : (hayV ? 0 : null), canc90: l && l.canc90 ? l.canc90 : (hayV ? 0 : null), lcanc90: l && l.lcanc90 ? l.lcanc90 : (hayV ? 0 : null),
       cv90: l && l.v90 > 0 ? Math.sqrt(Math.max(0, l.sq90 / 90 - (l.v90 / 90) ** 2)) / (l.v90 / 90) : null };   // variabilidad de la demanda diaria (90 días de calendario, sin venta = 0)
     for (const c of CATEGORIAS) v['q_' + c.toLowerCase()] = g.q[c] || 0;
     g.r.forEach((q, k) => v['r' + k] = q);

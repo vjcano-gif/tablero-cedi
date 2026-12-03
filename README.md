@@ -34,7 +34,7 @@ En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una
 
 - **Archivos sin fila de encabezado:** ponga 0 en "Fila del encabezado" y elija las columnas por número. Si hay filas de título antes del encabezado, indique en qué fila está.
 - **Salidas con otras bodegas o motivos:** use los filtros. Por ejemplo, Unidad = MI_BODEGA y Motivo = VENTA.
-- **Un solo archivo de estado de pedidos** (ventas y traslados juntos) también sirve: use la fecha y la cantidad enviadas y filtre por el estado de enviado. La casilla "Quitar filas repetidas idénticas" (marcada por defecto) evita duplicar la demanda cuando la exportación repite líneas.
+- **Un solo archivo de estado de pedidos** (ventas y traslados juntos) también sirve: use la fecha y la cantidad enviadas y filtre por el estado de enviado. La casilla "Quitar filas repetidas idénticas" (marcada por defecto) evita duplicar la demanda cuando la exportación repite líneas. Si trae una columna de estado, el asistente pide qué valores son **enviado** (demanda), **pendiente** (demanda calificada que el DDMRP descuenta del flujo neto) y **cancelado** (venta no atendida, que se puede sumar al consumo).
 - **Fechas repetidas:** si una fecha aparece en varios archivos de salidas, se toma del archivo que trae más líneas ese día, para no duplicar exportaciones que se solapan.
 - **Archivos grandes:** los CSV de varios GB se leen por partes.
 
