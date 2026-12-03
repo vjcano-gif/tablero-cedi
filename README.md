@@ -51,7 +51,9 @@ En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una
   - Los factores se ajustan en la misma pestaña.
 - **Slotting:**
   - Calidad, cobertura de las posiciones de picking y tareas de reubicación.
-  - Antes de proponer tareas pregunta la regla para artículos nuevos (cuándo lo son y dónde ubicarlos) y para los sin venta (sacarlos de oro, a bronce, a reserva o dejarlos).
+  - Antes de proponer tareas pregunta la regla para artículos nuevos (cuándo lo son y dónde ubicarlos) para los sin venta (sacarlos de oro, a bronce, a reserva o dejarlos) y para los C que solo están en reserva.
+  - Capacidad de picking instalada frente a la requerida, por medalla y por área.
+  - Bajada preventiva: sin datos de las olas, lista lo que conviene bajar de reserva al inicio del turno según la venta promedio.
   - Ahorro estimado para picking por ondas, medido hacia las zonas de destelle y empaque que se configuren.
 
 ## Publicarlo o correrlo localmente

@@ -14,9 +14,11 @@ export const P_SLOT = { abcA: 80, abcB: 95, alturaDorada: 1.2, pesoPesado: 15, d
   nuevoDias: 60,       // nuevo = creado (fecha de alta) o recibido por primera vez hace estos días o menos
   nuevoComo: 'B',      // 'A' | 'B' | 'C' | 'reserva': cómo se ubica un nuevo mientras no tiene historia de ventas (piso: si ya vende más, manda su venta)
   sinVenta: 'liberar', // 'liberar' (solo sale de oro) | 'bronce' (todas sus caras a bronce) | 'reserva' (a reserva, libera picking) | 'dejar'
+  cPicking: 'espacio', // C que se venden y solo están en reserva: 'espacio' (picking si queda espacio) | 'reserva' (bajada preventiva)
 };
 export const POLITICA = {
   nuevoComo: { A: 'Como un A: ubicación oro, cerca de la salida y a la altura de la mano', B: 'Como un B: plata o mejor', C: 'Como un C: bronce', reserva: 'En reserva hasta que tenga ventas' },
+  cPicking: { espacio: 'Si queda espacio después de los A y B, darles posición de picking (bronce primero), empezando por los que más se venden; los que no quepan van a la bajada preventiva', reserva: 'Dejarlos en reserva y bajarlos con la lista de bajada preventiva' },
   sinVenta: { liberar: 'Solo sacarlos de las ubicaciones oro', bronce: 'Pasar todas sus posiciones de picking a bronce', reserva: 'Pasarlos a reserva y liberar sus posiciones de picking', dejar: 'Dejarlos donde están' },
 };
 export const ZONAS_PICKING = ['Picking', 'Picking a todo nivel', 'Modula'];
@@ -301,6 +303,14 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     nueva('ASIGNAR', a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45, a, { de: a.resU, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
       nota: (a.nuevo ? `Artículo nuevo: se ubica como ${a.abc} según la regla de nuevos. ` : '') + (dest == null ? 'No hay ubicación de picking vacía en el área ' + ar + '.' : '') });
   }
+  // 4b) C que se venden y solo están en reserva: posición de picking si queda espacio (bronce primero), de más a menos vendidos
+  if (P.cPicking === 'espacio') for (const a of art.filter(x => x.abc === 'C' && !x.nuevo && x.qPick === 0 && x.resQ > 0 && x.resU != null).sort((x, y) => (E.items[y.idx].l90 || 0) - (E.items[x.idx].l90 || 0))) {
+    const it = E.items[a.idx], ar = area[a.resU], need = Math.max(1, Math.ceil((a.media || 0) * minD));
+    const dest = buscar(vac.get(ar), it, { maxMed: 3, minMed: 3, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: 1, fam: 'P' });
+    if (dest == null) continue;   // sin espacio: queda para la bajada preventiva
+    const cD = capEn(dest, it) ?? a.resQ, q = Math.min(a.resQ, cD);
+    nueva('ASIGNAR', 40, a, { de: a.resU, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null, nota: 'Artículo C con venta: había espacio de picking.' });
+  }
   // 5) A con picking por agotarse y sin reserva
   for (const a of AB) { if (a.abc !== 'A' || a.diasCara == null || a.diasCara >= minD || a.resQ > 0 || !a.caras.length) continue;
     nueva('SIN_RESPALDO', 72, a, { de: a.caras.reduce((p, c) => c.q > p.q ? c : p).u, q: a.qPick }); }
@@ -410,4 +420,46 @@ export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}) {
   });
   return { P, zonas, dias: ondas.fechas.length, desde: ondas.fechas[0], hasta: ondas.fechas[ondas.fechas.length - 1], visitas: vis, sinZona, sinPlano,
     ergoHoy, ergoDesp, resHoy, resDesp, mVisHoy: vis ? dVisHoy / vis : null, mVisDesp: vis ? dVisDesp / vis : null, pctVis: dVisHoy ? 100 * (dVisHoy - dVisDesp) / dVisHoy : null };
+}
+
+/** Capacidad de picking instalada frente a la requerida por el slotting (en posiciones), en total, por medalla y por área.
+ * Requerida: cada artículo que debe estar en picking (A, B, C con venta y nuevos según la regla) pide 1 posición, o más si con su tamaño
+ * de cara de hoy no aguanta los días mínimos (hasta el máximo de ubicaciones de picking por artículo). A pide oro, B plata, C bronce. */
+export function capacidadSlotting(E, S, Q, Pin = {}) {
+  const P = { ...P_SLOT, ...S.P, ...Pin }, noUsar = new Set(['Bloqueado', 'Error de inventario']), EM = E.meta.estados_maestro || [];
+  const T = () => ({ inst: 0, oro: 0, plata: 0, bronce: 0, sinCal: 0, ocupVenta: 0, ocupSinVenta: 0, vacias: 0, req: 0, reqA: 0, reqB: 0, reqC: 0 }), tot = T(), porArea = new Map();
+  const g = (a) => { let x = porArea.get(a); if (!x) porArea.set(a, x = { area: a, ...T() }); return x; };
+  const conVenta = (i) => { const a = S.art[i]; return a.nuevo || a.abc === 'A' || a.abc === 'B' || a.abc === 'C'; };
+  for (const r of S.ub) {
+    if (!r.pick || !r.enPlano || noUsar.has(EM[E.ubic.em[r.u]])) continue; const m = Q.med[r.u], ar = Q.area[r.u];
+    for (const x of [tot, g(ar)]) { x.inst++; x[['sinCal', 'oro', 'plata', 'bronce'][m] || 'sinCal']++;
+      if (!r.q) x.vacias++; else if ([...r.qi.keys()].some(conVenta)) x.ocupVenta++; else x.ocupSinVenta++; }
+  }
+  for (const a of S.art) {
+    const debe = a.abc === 'A' || a.abc === 'B' || (a.abc === 'C' && (a.qPick > 0 || P.cPicking === 'espacio')) || (a.nuevo && P.nuevoComo !== 'reserva'); if (!debe) continue;
+    const capCara = a.caras.length ? a.capPick / a.caras.length : 0, n = capCara > 0 && a.media > 0 ? Math.min(P.maxUbicPicking, Math.max(1, Math.ceil(a.media * P.diasCaraMin / capCara))) : 1;
+    const ref = a.caras.length ? a.caras[0].u : a.resU, ar = ref != null ? Q.area[ref] : 'Otras', k = a.abc === 'A' ? 'reqA' : a.abc === 'B' ? 'reqB' : 'reqC';
+    for (const x of [tot, g(ar)]) { x.req += n; x[k] += n; }
+  }
+  const liberables = P.sinVenta === 'dejar' ? 0 : tot.ocupSinVenta;
+  return { P, tot, porArea: [...porArea.values()].filter(x => x.inst || x.req).sort((a, b) => String(a.area).localeCompare(String(b.area))), liberables,
+    balance: tot.vacias + liberables - Math.max(0, tot.req - tot.ocupVenta),   // > 0 sobra espacio de picking; < 0 falta
+    oroBal: tot.oro - tot.reqA, plataBal: tot.oro + tot.plata - tot.reqA - tot.reqB };
+}
+
+/** Bajada preventiva sin datos de ola: artículos con venta que dependen de la reserva (sin posición de picking, o con picking para menos de
+ * un día), ordenados por la probabilidad de que caigan en pedidos hoy según su venta promedio (líneas al día como tasa: 1 − e^−λ).
+ * Cantidad a bajar: los días mínimos de cara con la venta diaria, sin pasar de lo que hay en reserva. Cupo: resurtidos al día de la operación. */
+export function bajadaPreventiva(E, S, Q, Pin = {}) {
+  const P = { ...P_SLOT, ...S.P, ...Pin }, asignado = new Set(Q.tareas.filter(t => t.tipo === 'ASIGNAR' && t.a != null).map(t => t.i)), out = [];
+  for (const a of S.art) {
+    const it = E.items[a.idx], l = it.l90 || 0; if (!(l > 0) || !(a.resQ > 0) || a.resU == null) continue;
+    const motivo = a.qPick === 0 ? (asignado.has(a.idx) ? null : 'Sin posición de picking') : a.diasCara != null && a.diasCara < 1 ? 'El picking alcanza para menos de un día' : null;
+    if (!motivo) continue;
+    const lambda = l / 90, q = Math.min(a.resQ, Math.max(1, Math.ceil((a.media || 0) * P.diasCaraMin)));
+    out.push({ i: a.idx, abc: a.abc, motivo, prob: 1 - Math.exp(-lambda), lineasDia: lambda, de: a.resU, q, media: a.media });
+  }
+  out.sort((x, y) => y.prob - x.prob || y.lineasDia - x.lineasDia);
+  out.forEach((x, k) => { x.n = k + 1; x.enCupo = !(P.capResurt > 0) || k < P.capResurt; });
+  return { lista: out, lineasDia: out.reduce((t, x) => t + x.lineasDia, 0), probables: out.filter(x => x.prob >= 0.5).length };
 }

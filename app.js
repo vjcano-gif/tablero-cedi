@@ -4,7 +4,7 @@ import { crearMapa } from './mapa.js';
 import { instalarCarga } from './carga.js';
 import { crearDDMRP } from './ddmrp.js';
 import { instalarAyuda } from './ayuda.js';
-import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
+import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, capacidadSlotting, bajadaPreventiva, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
@@ -441,17 +441,55 @@ function tarjetaPolitica(S) {
       <h3>2. ¿Dónde se ubica un artículo nuevo mientras no tiene historia de ventas?</h3>${radios('nuevoComo')}
       <div class="nota-mini">Es un piso: si el artículo ya vende lo suficiente para una clase mejor, se queda con esa.</div></div>
     <div><h3>3. ¿Qué se hace con los artículos sin venta en 90 días?</h3>${radios('sinVenta')}
-      <div class="nota-mini">Hoy hay <b>${N(sv)}</b> artículos sin venta (no nuevos) con posición de picking. Los nuevos nunca se tratan como sin venta.</div></div></div>
+      <div class="nota-mini">Hoy hay <b>${N(sv)}</b> artículos sin venta (no nuevos) con posición de picking. Los nuevos nunca se tratan como sin venta.</div>
+      <h3>4. Artículos C que se venden y solo están en reserva</h3>${radios('cPicking')}
+      <div class="nota-mini">Hoy son <b>${N(S.art.filter(a => a.abc === 'C' && !a.nuevo && a.qPick === 0 && a.qRes > 0).length)}</b>: cada pedido de uno de ellos obliga a bajar de reserva.</div></div></div>
     <div class="fila botones"><button type="button" id="polGuardar">Guardar regla y recalcular tareas</button></div>`;
-  return ok ? `<details class="tarjeta"><summary><b>Regla para artículos nuevos y sin venta:</b> nuevo hasta ${N(P.nuevoDias)} días · ${esc(POLITICA.nuevoComo[P.nuevoComo])} · sin venta: ${esc(POLITICA.sinVenta[P.sinVenta].toLowerCase())} <span class="enlace">Cambiar</span></summary>${form}</details>`
+  return ok ? `<details class="tarjeta"><summary><b>Regla para artículos nuevos y sin venta:</b> nuevo hasta ${N(P.nuevoDias)} días · ${esc(POLITICA.nuevoComo[P.nuevoComo])} · sin venta: ${esc(POLITICA.sinVenta[P.sinVenta].toLowerCase())} · C solo en reserva: ${P.cPicking === 'espacio' ? 'a picking si hay espacio' : 'bajada preventiva'} <span class="enlace">Cambiar</span></summary>${form}</details>`
     : `<div class="tarjeta" style="border:2px solid #f59f00"><h2>Antes de usar las tareas: ¿qué hacemos con los artículos nuevos y sin venta?</h2>
-      <p class="nota-mini">El slotting ordena por frecuencia de venta, así que un artículo recién creado o sin ventas no tiene con qué ubicarse. Responda estas tres preguntas; mientras tanto las tareas usan la respuesta marcada.</p>${form}</div>`;
+      <p class="nota-mini">El slotting ordena por frecuencia de venta, así que un artículo recién creado o sin ventas no tiene con qué ubicarse. Responda estas cuatro preguntas; mientras tanto las tareas usan la respuesta marcada.</p>${form}</div>`;
+}
+function tarjetaCapacidad(C) {
+  const t = C.tot, sig = (v) => `<b style="color:${v < 0 ? '#c92a2a' : '#2b8a3e'}">${v < 0 ? 'faltan ' + N(-v) : 'sobran ' + N(v)}</b>`;
+  return `<div class="tarjeta"><h2>Capacidad de picking: instalada frente a la requerida</h2>
+    <div class="kpis">
+      <div class="kpi azul"><span class="t">Posiciones de picking instaladas</span><span class="v">${N(t.inst)}</span><span class="s">oro ${N(t.oro)} · plata ${N(t.plata)} · bronce ${N(t.bronce)}${t.sinCal ? ' · sin calificar ' + N(t.sinCal) : ''}</span></div>
+      <div class="kpi violeta"><span class="t">Requeridas por el slotting</span><span class="v">${N(t.req)}</span><span class="s">A ${N(t.reqA)} · B ${N(t.reqB)} · C y nuevos ${N(t.reqC)}</span></div>
+      <div class="kpi ${C.balance < 0 ? 'rojo' : 'verde'}"><span class="t">Balance</span><span class="v">${C.balance < 0 ? '−' : '+'}${N(Math.abs(C.balance))}</span><span class="s">${N(t.vacias)} vacías + ${N(C.liberables)} ocupadas solo por sin venta${C.liberables ? ' (liberables)' : ''} − ${N(Math.max(0, t.req - t.ocupVenta))} que faltan por ocupar</span></div>
+      <div class="kpi ambar"><span class="t">Por medalla</span><span class="v">${sig(C.oroBal)} oro</span><span class="s">oro vs A: ${sig(C.oroBal)} · oro + plata vs A + B: ${sig(C.plataBal)}</span></div></div>
+    <details><summary>Por área</summary><table class="tabla compacta"><thead><tr><th>Área</th><th class="num">Instaladas</th><th class="num">Oro</th><th class="num">Plata</th><th class="num">Bronce</th><th class="num">Con venta</th><th class="num">Solo sin venta</th><th class="num">Vacías</th><th class="num">Requeridas</th><th class="num">A</th><th class="num">B</th><th class="num">C y nuevos</th></tr></thead><tbody>
+      ${C.porArea.map(x => `<tr><td>${esc(x.area)}</td><td class="num">${N(x.inst)}</td><td class="num">${N(x.oro)}</td><td class="num">${N(x.plata)}</td><td class="num">${N(x.bronce)}</td><td class="num">${N(x.ocupVenta)}</td><td class="num">${N(x.ocupSinVenta)}</td><td class="num">${N(x.vacias)}</td><td class="num"><b>${N(x.req)}</b></td><td class="num">${N(x.reqA)}</td><td class="num">${N(x.reqB)}</td><td class="num">${N(x.reqC)}</td></tr>`).join('')}</tbody></table></details>
+    <div class="nota-mini">Instaladas: posiciones de las zonas de picking (picking, picking a todo nivel y Modula) dibujadas en el gemelo, sin las bloqueadas. Requeridas: 1 por artículo que debe estar en picking según la regla (A, B, C con venta y nuevos), o más si con su cara de hoy no aguanta ${E.P.diasCaraMin} días de venta (máximo ${E.P.maxUbicPicking}). A pide oro, B plata o mejor, C bronce. Es un conteo de posiciones, no de volumen: una posición grande cuenta igual que una pequeña.</div></div>`;
+}
+function tarjetaBajada(B) {
+  const P = E.P, L = B.lista, cupo = P.capResurt > 0;
+  return `<div class="tarjeta"><h2>Bajada preventiva de reserva (sin datos de ola)</h2>
+    <div class="nota-mini">Artículos que se venden y dependen de la reserva: no tienen posición de picking (y el slotting no les encontró espacio) o su picking alcanza para menos de un día. Se ordenan por la probabilidad de que caigan en un pedido hoy, según su venta promedio de 90 días. Bajarlos al inicio del turno evita parar la recogida para llamar al montacarguista.</div>
+    <div class="kpis"><div class="kpi rojo"><span class="t">Artículos que dependen de la reserva</span><span class="v">${N(L.length)}</span><span class="s">${N(B.probables)} con más de 50 % de probabilidad de pedirse hoy</span></div>
+      <div class="kpi ambar"><span class="t">Líneas al día que caerían en reserva</span><span class="v">${N(B.lineasDia, nf1)}</span><span class="s">en promedio, si no se baja nada antes</span></div>
+      <div class="kpi azul"><span class="t">Cupo de bajadas al día</span><span class="v">${cupo ? N(P.capResurt) : 'Sin definir'}</span><span class="s">${cupo ? `${N(Math.min(L.length, P.capResurt))} entran en el cupo` : 'Escríbalo en “Resurtidos que alcanzo a hacer al día”'}</span></div></div>
+    <div class="envoltura-tabla" style="max-height:360px"><table class="tabla compacta"><thead><tr><th>#</th><th>Artículo</th><th>Clase</th><th>Motivo</th><th class="num">Prob. hoy</th><th class="num">Líneas / día</th><th>Bajar de</th><th class="num">Cantidad</th></tr></thead><tbody>
+      ${L.slice(0, 300).map(x => { const it = E.items[x.i]; return `<tr class="clic" data-bp="${x.i}" style="${x.enCupo ? '' : 'opacity:.55'}"><td class="num">${x.n}</td><td><b>${esc(it.sku)}</b><br><span class="nota-mini">${esc((it.desc || '').slice(0, 40))}</span></td><td>${esc(x.abc)}</td><td>${esc(x.motivo)}</td>
+        <td class="num">${N(100 * x.prob, nf0)} %</td><td class="num">${N(x.lineasDia, nf1)}</td><td>${enlU(x.de)}</td><td class="num">${N(x.q)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="fila botones"><button id="bpCsv">Exportar la lista (${N(L.length)})</button></div>
+    <div class="nota-mini">Probabilidad = 1 − e^(−líneas al día): con 1 línea al día en promedio, 63 %. Cantidad = venta diaria × ${P.diasCaraMin} días (los días mínimos de cara), sin pasar de lo que hay en la reserva. ${cupo ? 'Las filas tenues quedan fuera del cupo del día.' : ''} Cuando haya datos de las olas, esta lista se puede cruzar con los pedidos reales del día.</div></div>`;
+}
+function enlazarBajada(B) {
+  document.querySelectorAll('[data-bp]').forEach(tr => tr.onclick = (e) => { if (e.target.closest('[data-ub]')) return; abrirItem(+tr.dataset.bp); });
+  enlazarUbic($('#v-slotting'));
+  const b = $('#bpCsv'); if (!b) return;
+  b.onclick = () => {
+    const q = (x) => x == null ? '' : typeof x === 'number' ? String(Math.round(x * 100) / 100).replace('.', ',') : /[";\n]/.test(x) ? '"' + String(x).replace(/"/g, '""') + '"' : x;
+    const l = [['#', 'Artículo', 'Descripción', 'Clase', 'Motivo', 'Probabilidad hoy %', 'Líneas al día', 'Bajar de', 'Cantidad', 'Dentro del cupo'].join(';'),
+      ...B.lista.map(x => { const it = E.items[x.i]; return [x.n, it.sku, it.desc, x.abc, x.motivo, 100 * x.prob, x.lineasDia, E.ubic.cod[x.de], x.q, x.enCupo ? 'sí' : 'no'].map(q).join(';'); })];
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + l.join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = `bajada_preventiva_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
 }
 function enlazarPolitica() {
   const b = $('#polGuardar'); if (!b) return;
   b.onclick = () => {
     const d = +$('#pol_nuevoDias').value; if (d >= 0) E.P.nuevoDias = d;
-    for (const k of ['nuevoComo', 'sinVenta']) { const r = document.querySelector(`input[name="pol_${k}"]:checked`); if (r) E.P[k] = r.value; }
+    for (const k of ['nuevoComo', 'sinVenta', 'cPicking']) { const r = document.querySelector(`input[name="pol_${k}"]:checked`); if (r) E.P[k] = r.value; }
     localStorage.setItem('cedi.params', JSON.stringify(E.P)); localStorage.setItem(clavePolitica(), '1');
     recalcular(); E.mapa.refrescarColores(); vSlotting();
   };
@@ -477,6 +515,8 @@ async function vSlotting() {
   const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(E, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P) : null;
   v.innerHTML = `
   ${tarjetaPolitica(S)}
+  ${tarjetaCapacidad(capacidadSlotting(E, S, Q, P))}
+  ${tarjetaBajada(bajadaPreventiva(E, S, Q, P))}
   <div class="tarjeta"><h2>Slotting · calidad, cobertura de las posiciones y tareas</h2>
     <div class="nota-mini">Meta: <b>las ubicaciones oro con los artículos A</b> (los que más líneas de pedido generan) y <b>cada posición de picking con tamaño para aguantar al menos ${P.diasCaraMin} días</b> de venta sin resurtir.
     <b>Cobertura de la posición</b> = unidades que caben (volumen de la ubicación × ${P.aprovecha} % ÷ volumen unitario del ERP; nunca menos de lo que ya tiene guardado) ÷ venta diaria de 90 d. Si el artículo tiene varias caras, se suman.
@@ -541,7 +581,7 @@ async function vSlotting() {
   $('#sqTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vSlotting.t2); vSlotting.t2 = setTimeout(cambio, 200); };
   v.querySelectorAll('[data-tt]').forEach(el => el.onclick = () => { F.tipo = F.tipo === el.dataset.tt ? '' : el.dataset.tt; $('#sqTipo').value = F.tipo; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   v.querySelectorAll('tr[data-ga].clic').forEach(el => el.onclick = () => { F.area = el.dataset.ga === 'Todas' ? '' : el.dataset.ga; F.zona = el.dataset.gz === 'Todas' ? '' : el.dataset.gz; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
-  enlazarPolitica();
+  enlazarPolitica(); enlazarBajada(bajadaPreventiva(E, S, Q, P));
   $('#sqAplicar').onclick = () => { for (const id of ['diasCaraMin', 'diasCaraMax', 'aprovecha', 'capResurt', 'velPick', 'minResurt']) { const x = +$('#sq_' + id).value; if (x > 0 || (id === 'capResurt' && x === 0)) E.P[id] = x; }
     localStorage.setItem('cedi.params', JSON.stringify(E.P)); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
   pintar(); vSlottingDetalle();
