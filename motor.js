@@ -1,6 +1,6 @@
 // Motor del tablero en el navegador (Web Worker): lee los archivos que sube el usuario, los normaliza con el mapeo de columnas
 // y arma el mismo paquete { meta, items, ubic, det } que antes armaba el servicio en Python. Nada sale del equipo.
-const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs';
+const XLSX_URL = new URL('./vendor/xlsx.mjs', import.meta.url).href;   // SheetJS 0.20.3 incluida en el repositorio: no depende de un CDN que algunas redes bloquean
 let XLSX = null;
 const cargarXLSX = async () => XLSX || (XLSX = await import(XLSX_URL));
 

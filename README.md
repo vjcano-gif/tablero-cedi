@@ -56,4 +56,4 @@ python -m http.server 8000
 
 Luego abra `http://localhost:8000`.
 
-Para leer Excel se usa [SheetJS](https://sheetjs.com), que se descarga desde su CDN al cargar un `.xlsx`. Para el 3D se usa [three.js](https://threejs.org); su licencia está en `vendor/LICENSE-three.txt`.
+Para leer Excel se usa [SheetJS](https://sheetjs.com) 0.20.3, incluida en `vendor/xlsx.mjs` (licencia Apache 2.0 en `vendor/LICENSE-sheetjs.txt`); la página no depende de ningún CDN. Para el 3D se usa [three.js](https://threejs.org); su licencia está en `vendor/LICENSE-three.txt`.
