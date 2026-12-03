@@ -1,13 +1,14 @@
-// Pantalla "Cargar datos": el usuario escoge sus archivos, revisa qué columna es cada campo y el motor (Web Worker) arma el tablero.
-import { CAMPOS, REQUERIDOS, adivinarMapeo, vista } from './motor.js';
+// Asistente "Conectar fuentes": guía paso a paso. Cada fuente puede ser uno o varios archivos o una carpeta completa (se unen sus archivos).
+// Formatos: CSV, TXT y TSV (delimitados por coma, punto y coma, tabulador o barra) y Excel XLSX, XLSM y XLS. El motor (Web Worker) arma el tablero.
+import { CAMPOS, REQUERIDOS, FORMATOS, adivinarMapeo, vista } from './motor.js';
 import { guardar, borrarTodo, olvidarCache, bodegaActual, layoutActual } from './datos_local.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const FUENTES = [
-  { k: 'inventario', t: 'Inventario por ubicación', req: true, mult: false, ayuda: 'Exportación del WMS: una fila por artículo y ubicación (o por LPN) con su cantidad. Excel o CSV.' },
-  { k: 'maestro', t: 'Maestro de ubicaciones', req: false, mult: false, ayuda: 'Todas las ubicaciones, también las vacías, con área, medidas (cm) y zona de picking o reserva. Mejora el gemelo 3D y el slotting.' },
-  { k: 'articulos', t: 'Maestro de artículos / contable', req: false, mult: false, ayuda: 'Costo, valor, sublínea, peso y volumen por artículo. Habilita valores en dinero y el cálculo de capacidad del slotting.' },
-  { k: 'salidas', t: 'Ventas y traslados (salidas)', req: false, mult: true, ayuda: 'Uno o varios archivos con fecha, artículo y cantidad. Si traen otras bodegas o motivos, use los filtros. Los CSV de varios GB se leen por partes.' },
+  { k: 'inventario', t: 'Inventario por ubicación', req: true, ayuda: 'La existencia del WMS: una fila por artículo y ubicación (o por LPN) con su cantidad. Si el reporte sale en varias partes, escoja la carpeta y se unen.' },
+  { k: 'maestro', t: 'Ubicaciones (visualización de ubicaciones del WMS)', req: false, ayuda: 'Todas las ubicaciones, también las vacías: área, medidas (cm), zona de picking o reserva, estado y fecha de conteo. Mejora el gemelo 3D y el slotting. Si su exportación no trae fila de encabezados, ponga 0 en "Fila del encabezado" y elija las columnas por número.' },
+  { k: 'articulos', t: 'Artículos / contable', req: false, ayuda: 'Costo, valor, saldos, sublínea, peso y volumen por artículo. Habilita valores en dinero y la capacidad de las posiciones en el slotting.' },
+  { k: 'salidas', t: 'Ventas y traslados (salidas)', req: false, ayuda: 'Fecha, artículo y cantidad de lo que sale. Puede ser una carpeta con un archivo por mes. Si traen otras bodegas o motivos, use los filtros. Los CSV de varios GB se leen por partes.' },
 ];
 const NOMBRES = { sku: 'Artículo', desc: 'Descripción', ubic: 'Ubicación', area: 'Área', qty: 'Cantidad', estado: 'Estado del inventario', lpn: 'LPN / estiba', recogido: 'Recogido (sí/no)',
   retencion: 'En retención (sí/no)', f_rec: 'Fecha de recepción', f_fifo: 'Fecha FIFO', f_cad: 'Fecha de caducidad', f_mov: 'Último movimiento', est_ubic: 'Estado de la ubicación',
@@ -24,65 +25,118 @@ function llamar(op, args, alAvance) {
 }
 
 const firmaEnc = (enc) => enc.map(c => String(c).trim().toLowerCase()).join('|');
-const mapeoGuardado = (k, enc) => { try { return JSON.parse(localStorage.getItem('cedi.mapeo.' + k) || '{}')[firmaEnc(enc)] || null; } catch { return null; } };
-const recordarMapeo = (k, enc, conf) => { const o = JSON.parse(localStorage.getItem('cedi.mapeo.' + k) || '{}'); o[firmaEnc(enc)] = conf; localStorage.setItem('cedi.mapeo.' + k, JSON.stringify(o)); };
+const leerMapeos = (k) => { try { return JSON.parse(localStorage.getItem('cedi.mapeo.' + k) || '{}'); } catch { return {}; } };
+const recordarMapeo = (k, enc, conf) => { const o = leerMapeos(k); o[firmaEnc(enc)] = conf; localStorage.setItem('cedi.mapeo.' + k, JSON.stringify(o)); };
+const encDe = (a) => vista(a.muestra, a.conf.filaEnc).encabezado;
+const faltan = (k, a) => REQUERIDOS[k].filter(c => a.conf.mapeo[c] == null);
 
 export function instalarCarga() {
   const d = document.createElement('dialog'); d.id = 'dlgCarga'; document.body.appendChild(d);
-  const st = { archivos: {} };   // k → [{ file, muestra, conf }]
-  const fila = (k, i, a) => {
-    const V = vista(a.muestra, a.conf.filaEnc), enc = V.encabezado, op = (sel) => `<option value="">—</option>` + enc.map((c, j) => `<option value="${j}" ${String(sel) === String(j) ? 'selected' : ''}>${esc(c || 'Columna ' + (j + 1))}</option>`).join('');
+  const st = { paso: 0, archivos: {}, ignorados: {}, corte: '', corteArt: '' };   // archivos[k] = [{ file, muestra, conf, firma }]
+  const PASOS = ['Bienvenida', ...FUENTES.map(f => f.t), 'Revisar y procesar'];
+  const $msg = (t) => { const m = d.querySelector('#cgMsg'); if (m) m.textContent = t; };
+
+  // ---- tarjeta de mapeo de un archivo; los cambios pasan a los demás archivos de la fuente con los mismos encabezados
+  const tarjeta = (k, i, a) => {
+    const V = vista(a.muestra, a.conf.filaEnc), enc = V.encabezado, F = faltan(k, a);
+    const op = (sel) => `<option value="">—</option>` + enc.map((c, j) => `<option value="${j}" ${String(sel) === String(j) ? 'selected' : ''}>${esc(c)}</option>`).join('');
     const ej = (j) => j === '' || j == null ? '' : V.filas.map(f => f[j]).filter(v => v != null && v !== '').slice(0, 2).map(v => esc(v instanceof Date ? v.toISOString().slice(0, 10) : v)).join(' · ');
-    const filtros = k === 'salidas' ? `<div class="nota-mini" style="margin-top:6px">Filtros (opcional): solo filas cuyo valor en la columna esté en la lista, separados por coma. Ej.: Unidad de negocio = MI_BODEGA; Motivo = VENTA, TRASLADO.</div>
+    const filtros = k === 'salidas' ? `<div class="nota-mini" style="margin-top:6px">Filtros (opcional): solo las filas cuyo valor en la columna esté en la lista (separados por coma). Ej.: Unidad de negocio = MI_BODEGA · Motivo = VENTA, TRASLADO.</div>
       ${[0, 1].map(n => { const f = (a.conf.filtros || [])[n] || {}; return `<div class="rejilla-form"><label>Columna<select data-filtro-col="${n}">${op(f.col)}</select></label><label>Valores<input data-filtro-val="${n}" value="${esc((f.valores || []).join(', '))}"></label></div>`; }).join('')}` : '';
-    return `<div class="tarjeta" data-k="${k}" data-i="${i}" style="margin:8px 0"><b>${esc(a.file.name)}</b> <span class="nota-mini">${(a.file.size / 1e6).toFixed(1)} MB</span> <label class="nota-mini">Fila del encabezado (0 = no tiene) <input type="number" min="0" max="30" data-enc value="${a.conf.filaEnc + 1}" style="width:56px"></label> <button type="button" data-quitar>Quitar</button>
+    return `<details class="tarjeta" data-k="${k}" data-i="${i}" style="margin:6px 0" ${i === 0 || F.length ? 'open' : ''}>
+      <summary><b>${esc(a.file.webkitRelativePath || a.file.name)}</b> <span class="nota-mini">${(a.file.size / 1e6).toFixed(1)} MB</span>
+        ${F.length ? `<b style="color:#c92a2a"> · falta: ${F.map(c => NOMBRES[c]).join(', ')}</b>` : '<span style="color:#2b8a3e"> · listo</span>'}</summary>
+      <div class="fila botones"><label class="nota-mini">Fila del encabezado (0 = no tiene) <input type="number" min="0" max="30" data-enc value="${a.conf.filaEnc + 1}" style="width:56px"></label> <button type="button" data-quitar>Quitar este archivo</button></div>
       <table class="tabla compacta"><thead><tr><th>Campo del tablero</th><th>Columna del archivo</th><th>Ejemplo</th></tr></thead><tbody>
       ${Object.keys(CAMPOS[k]).map(c => `<tr><td>${esc(NOMBRES[c] || c)}${REQUERIDOS[k].includes(c) ? ' <b style="color:#c92a2a">*</b>' : ''}</td><td><select data-campo="${c}">${op(a.conf.mapeo[c])}</select></td><td class="nota-mini">${ej(a.conf.mapeo[c])}</td></tr>`).join('')}
-      </tbody></table>${filtros}</div>`;
+      </tbody></table>${filtros}</details>`;
   };
+  const propagar = (k, a) => { for (const b of st.archivos[k] || []) if (b !== a && b.firma === a.firma) b.conf = JSON.parse(JSON.stringify(a.conf)); };
+
+  const pasoFuente = (f) => {
+    const l = st.archivos[f.k] || [], ign = st.ignorados[f.k] || [];
+    return `<h3>${esc(f.t)} ${f.req ? '<b style="color:#c92a2a">· obligatorio</b>' : '<span class="nota-mini">· opcional</span>'}</h3><p class="nota-mini">${esc(f.ayuda)}</p>
+      <div class="fila botones"><label class="boton">Escoger archivo(s)<input type="file" data-subir="${f.k}" accept=".csv,.txt,.tsv,.xlsx,.xlsm,.xls" multiple hidden></label>
+        <label class="boton">Escoger carpeta<input type="file" data-carpeta="${f.k}" webkitdirectory multiple hidden></label>
+        ${l.length ? `<button type="button" data-vaciar="${f.k}">Quitar todos</button>` : ''}</div>
+      <p class="nota-mini">Formatos: CSV, TXT o TSV (separados por coma, punto y coma o tabulador) y Excel XLSX, XLSM o XLS. Una carpeta une todos sus archivos (también los de subcarpetas).</p>
+      ${ign.length ? `<p class="nota-mini">No se leen (formato distinto): ${ign.slice(0, 8).map(esc).join(', ')}${ign.length > 8 ? ` y ${ign.length - 8} más` : ''}.</p>` : ''}
+      ${l.length > 1 ? `<p class="nota-mini"><b>${l.length} archivos</b> se unirán. Los que tienen los mismos encabezados comparten el mapeo: corrija uno y se aplica a todos.</p>` : ''}
+      ${l.map((a, i) => tarjeta(f.k, i, a)).join('')}`;
+  };
+  const resumen = () => FUENTES.map(f => { const l = st.archivos[f.k] || [], mal = l.filter(a => faltan(f.k, a).length);
+    return `<tr><td>${esc(f.t)}</td><td>${l.length ? `${l.length} archivo(s) · ${(l.reduce((t, a) => t + a.file.size, 0) / 1e6).toFixed(1)} MB` : (f.req ? '<b style="color:#c92a2a">Falta</b>' : 'Sin conectar')}</td>
+      <td>${mal.length ? `<b style="color:#c92a2a">${mal.length} sin campos obligatorios</b>` : l.length ? '<span style="color:#2b8a3e">Listo</span>' : '—'}</td></tr>`; }).join('');
+  const listo = () => (st.archivos.inventario || []).length && FUENTES.every(f => (st.archivos[f.k] || []).every(a => !faltan(f.k, a).length));
+
   const pintar = () => {
-    const hay = (k) => (st.archivos[k] || []).length;
-    d.innerHTML = `<form method="dialog" class="dlg ancho" style="width:980px"><h2>Cargar datos</h2>
-      <p class="nota-mini">Los archivos se procesan <b>en este navegador</b>: no se suben a ningún servidor. El resultado queda guardado en este equipo hasta que cargue otros. Excel (.xlsx) o CSV.</p>
-      <div class="rejilla-form"><label>Nombre de la bodega<input id="cgBodega" value="${esc(bodegaActual())}"></label>
-        <label>Fecha de corte del inventario<input type="date" id="cgCorte" value="${st.corte || ''}"></label>
-        <label>Estados que cuentan como disponibles (opcional)<input id="cgEstados" placeholder="vacío = todo lo que no esté restringido" value="${esc(localStorage.getItem('cedi.estadosDisp') || '')}"></label>
-        <label>Áreas no vendibles (palabras)<input id="cgNoVend" value="${esc(localStorage.getItem('cedi.noVend') ?? 'averia, merma, ajuste')}"></label></div>
-      ${FUENTES.map(f => `<h3>${esc(f.t)} ${f.req ? '<b style="color:#c92a2a">*</b>' : '<span class="nota-mini">(opcional)</span>'}</h3><p class="nota-mini">${esc(f.ayuda)}</p>
-        <input type="file" data-subir="${f.k}" accept=".xlsx,.xls,.csv,.txt" ${f.mult ? 'multiple' : ''}>
-        ${(st.archivos[f.k] || []).map((a, i) => fila(f.k, i, a)).join('')}`).join('')}
+    const p = st.paso, f = FUENTES[p - 1], ultimo = p === PASOS.length - 1;
+    d.innerHTML = `<form method="dialog" class="dlg ancho" style="width:980px">
+      <h2>Conectar fuentes · paso ${p + 1} de ${PASOS.length}</h2>
+      <ol class="pasos">${PASOS.map((t, i) => `<li class="${i === p ? 'actual' : i < p ? 'hecho' : ''}"><button type="button" data-ir="${i}">${esc(t)}</button></li>`).join('')}</ol>
+      ${p === 0 ? `<p>Este tablero arma indicadores de inventario, un gemelo 3D de su bodega y el slotting a partir de <b>sus propios archivos</b>.</p>
+        <p class="nota-mini">Los archivos se leen y se procesan <b>en este navegador</b>: no se suben a ningún servidor. El resultado queda guardado en este equipo hasta que cargue otros.
+        En los pasos siguientes conecte cada fuente con un archivo o con una carpeta; solo el inventario es obligatorio.</p>
+        <div class="rejilla-form"><label>Nombre de la bodega<input id="cgBodega" value="${esc(bodegaActual())}"></label></div>`
+      : f ? pasoFuente(f)
+      : `<h3>Revisar y procesar</h3><table class="tabla compacta"><thead><tr><th>Fuente</th><th>Conectado</th><th>Estado</th></tr></thead><tbody>${resumen()}</tbody></table>
+        <div class="rejilla-form"><label>Fecha de corte del inventario<input type="date" id="cgCorte" value="${st.corte}"></label>
+          <label>Fecha de corte de artículos / contable<input type="date" id="cgCorteArt" value="${st.corteArt || st.corte}"></label>
+          <label>Estados que cuentan como disponibles (opcional)<input id="cgEstados" placeholder="vacío = todo lo que no esté restringido" value="${esc(localStorage.getItem('cedi.estadosDisp') || '')}"></label>
+          <label>Áreas no vendibles (palabras)<input id="cgNoVend" value="${esc(localStorage.getItem('cedi.noVend') ?? 'averia, merma, ajuste')}"></label></div>`}
       <p id="cgMsg" class="nota-mini"></p><progress id="cgProg" max="1" value="0" hidden style="width:100%"></progress>
-      <div class="acciones-dlg"><button value="x">Cerrar</button> <button type="button" id="cgBorrar">Borrar los datos de este navegador</button> <button type="button" id="cgProcesar" ${hay('inventario') ? '' : 'disabled'}>Procesar y abrir el tablero</button></div></form>`;
-    d.querySelectorAll('[data-subir]').forEach(inp => inp.onchange = async () => {
-      const k = inp.dataset.subir, f = FUENTES.find(x => x.k === k); $msg('Leyendo encabezados…');
-      try {
-        const nuevos = [];
-        for (const file of inp.files) { const m = await llamar('muestra', { file }), enc = vista(m, m.filaEnc).encabezado;
-          nuevos.push({ file, muestra: m, conf: mapeoGuardado(k, enc) || { mapeo: adivinarMapeo(k, enc), filaEnc: m.filaEnc, filtros: [] } }); }
-        st.archivos[k] = f.mult ? [...(st.archivos[k] || []), ...nuevos] : nuevos;
-        if (k === 'inventario' && !st.corte && nuevos[0]) st.corte = new Date(nuevos[0].file.lastModified).toISOString().slice(0, 10);
-        pintar();
-      } catch (e) { $msg('No se pudo leer el archivo: ' + e.message); }
-    });
-    d.querySelectorAll('.tarjeta[data-k]').forEach(t => { const a = st.archivos[t.dataset.k][+t.dataset.i];
-      t.querySelectorAll('[data-campo]').forEach(s => s.onchange = () => { a.conf.mapeo[s.dataset.campo] = s.value === '' ? null : +s.value; pintar(); });
-      t.querySelectorAll('[data-filtro-col],[data-filtro-val]').forEach(x => x.onchange = () => { a.conf.filtros = [0, 1].map(n => ({ col: t.querySelector(`[data-filtro-col="${n}"]`).value, valores: t.querySelector(`[data-filtro-val="${n}"]`).value.split(',').map(v => v.trim()).filter(Boolean) })); });
-      t.querySelector('[data-enc]').onchange = (e) => { a.conf.filaEnc = Math.max(0, +e.target.value || 0) - 1; a.conf.mapeo = adivinarMapeo(t.dataset.k, vista(a.muestra, a.conf.filaEnc).encabezado); pintar(); };
-      t.querySelector('[data-quitar]').onclick = () => { st.archivos[t.dataset.k].splice(+t.dataset.i, 1); pintar(); }; });
-    d.querySelector('#cgCorte').onchange = (e) => st.corte = e.target.value;
-    d.querySelector('#cgBorrar').onclick = async () => { if (!confirm('¿Borrar los datos procesados guardados en este navegador? Sus archivos originales no se tocan.')) return; await borrarTodo(); olvidarCache(); location.reload(); };
-    d.querySelector('#cgProcesar').onclick = procesar;
+      <div class="fila botones"><button value="x">Cerrar</button> <button type="button" id="cgBorrar">Borrar los datos de este navegador</button>
+        <span style="flex:1"></span>${p > 0 ? '<button type="button" id="cgAtras">Atrás</button>' : ''}
+        ${ultimo ? `<button type="button" id="cgProcesar" ${listo() ? '' : 'disabled'}>Procesar y abrir el tablero</button>`
+          : `<button type="button" id="cgSig" ${f && f.req && !(st.archivos[f.k] || []).length ? 'disabled' : ''}>${f && !f.req && !(st.archivos[f.k] || []).length ? 'Omitir' : 'Siguiente'}</button>`}</div></form>`;
+    enlazar();
   };
-  const $msg = (t) => { const m = d.querySelector('#cgMsg'); if (m) m.textContent = t; };
+  const ir = (p) => { const b = d.querySelector('#cgBodega'); if (b) localStorage.setItem('cedi.bodega', b.value.trim() || 'Mi bodega'); st.paso = Math.max(0, Math.min(PASOS.length - 1, p)); pintar(); d.querySelector('form').scrollTop = 0; };
+
+  async function agregar(k, archivos, esCarpeta) {
+    const ok = [...archivos].filter(x => FORMATOS.test(x.name) && !x.name.startsWith('~$')), no = [...archivos].filter(x => !ok.includes(x)).map(x => x.webkitRelativePath || x.name);
+    st.ignorados[k] = esCarpeta ? no : [...(st.ignorados[k] || []), ...no];
+    if (!ok.length) { $msg(esCarpeta ? 'La carpeta no tiene archivos CSV, TXT, TSV, XLSX, XLSM ni XLS.' : 'Formato no soportado.'); pintar(); return; }
+    const nuevos = [], guardados = leerMapeos(k);
+    for (const [n, file] of ok.sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name)).entries()) {
+      $msg(`Leyendo encabezados ${n + 1} de ${ok.length}: ${file.name}…`);
+      try { const m = await llamar('muestra', { file }), enc = vista(m, m.filaEnc).encabezado, firma = firmaEnc(enc), previo = nuevos.find(a => a.firma === firma);
+        const conf = previo ? JSON.parse(JSON.stringify(previo.conf)) : guardados[firma] || { mapeo: adivinarMapeo(k, enc), filaEnc: m.filaEnc, filtros: [] };
+        nuevos.push({ file, muestra: m, conf, firma });
+      } catch (e) { st.ignorados[k].push(`${file.name} (no se pudo leer: ${e.message})`); }
+    }
+    st.archivos[k] = esCarpeta ? nuevos : [...(st.archivos[k] || []), ...nuevos];
+    if (k === 'inventario' && !st.corte && nuevos[0]) st.corte = new Date(Math.max(...nuevos.map(a => a.file.lastModified))).toISOString().slice(0, 10);
+    if (k === 'articulos' && !st.corteArt && nuevos[0]) st.corteArt = new Date(Math.max(...nuevos.map(a => a.file.lastModified))).toISOString().slice(0, 10);
+    pintar(); $msg(`${nuevos.length} archivo(s) conectados.`);
+  }
+
+  function enlazar() {
+    d.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => ir(+b.dataset.ir));
+    const sig = d.querySelector('#cgSig'); if (sig) sig.onclick = () => ir(st.paso + 1);
+    const atr = d.querySelector('#cgAtras'); if (atr) atr.onclick = () => ir(st.paso - 1);
+    d.querySelectorAll('[data-subir]').forEach(inp => inp.onchange = () => agregar(inp.dataset.subir, inp.files, false));
+    d.querySelectorAll('[data-carpeta]').forEach(inp => inp.onchange = () => agregar(inp.dataset.carpeta, inp.files, true));
+    d.querySelectorAll('[data-vaciar]').forEach(b => b.onclick = () => { st.archivos[b.dataset.vaciar] = []; st.ignorados[b.dataset.vaciar] = []; pintar(); });
+    d.querySelectorAll('.tarjeta[data-k]').forEach(t => { const k = t.dataset.k, a = st.archivos[k][+t.dataset.i];
+      t.querySelectorAll('[data-campo]').forEach(s => s.onchange = () => { a.conf.mapeo[s.dataset.campo] = s.value === '' ? null : +s.value; propagar(k, a); pintar(); });
+      t.querySelectorAll('[data-filtro-col],[data-filtro-val]').forEach(x => x.onchange = () => {
+        a.conf.filtros = [0, 1].map(n => ({ col: t.querySelector(`[data-filtro-col="${n}"]`).value, valores: t.querySelector(`[data-filtro-val="${n}"]`).value.split(',').map(v => v.trim()).filter(Boolean) })); propagar(k, a); });
+      t.querySelector('[data-enc]').onchange = (e) => { a.conf.filaEnc = Math.max(0, +e.target.value || 0) - 1; a.conf.mapeo = adivinarMapeo(k, encDe(a)); propagar(k, a); pintar(); };
+      t.querySelector('[data-quitar]').onclick = () => { st.archivos[k].splice(+t.dataset.i, 1); pintar(); }; });
+    const c = d.querySelector('#cgCorte'); if (c) c.onchange = () => st.corte = c.value;
+    const ca = d.querySelector('#cgCorteArt'); if (ca) ca.onchange = () => st.corteArt = ca.value;
+    d.querySelector('#cgBorrar').onclick = async () => { if (!confirm('¿Borrar los datos procesados guardados en este navegador? Sus archivos originales no se tocan.')) return; await borrarTodo(); olvidarCache(); location.reload(); };
+    const pr = d.querySelector('#cgProcesar'); if (pr) pr.onclick = procesar;
+  }
+
   async function procesar() {
-    for (const [k, l] of Object.entries(st.archivos)) for (const a of l) { const falta = REQUERIDOS[k].filter(c => a.conf.mapeo[c] == null);
-      if (falta.length) return $msg(`${a.file.name}: falta indicar ${falta.map(c => NOMBRES[c]).join(', ')}.`); }
-    const bodega = d.querySelector('#cgBodega').value.trim() || 'Mi bodega', estados = d.querySelector('#cgEstados').value, noVend = d.querySelector('#cgNoVend').value;
-    localStorage.setItem('cedi.bodega', bodega); localStorage.setItem('cedi.estadosDisp', estados); localStorage.setItem('cedi.noVend', noVend);
-    for (const [k, l] of Object.entries(st.archivos)) for (const a of l) recordarMapeo(k, vista(a.muestra, a.muestra.filaEnc).encabezado, a.conf);
-    const lista = (s) => s.split(',').map(x => x.trim()).filter(Boolean), uno = (k) => st.archivos[k] && st.archivos[k][0] ? { file: st.archivos[k][0].file, conf: st.archivos[k][0].conf } : null;
+    const bodega = bodegaActual(), estados = d.querySelector('#cgEstados').value, noVend = d.querySelector('#cgNoVend').value;
+    localStorage.setItem('cedi.estadosDisp', estados); localStorage.setItem('cedi.noVend', noVend);
+    for (const [k, l] of Object.entries(st.archivos)) for (const a of l) recordarMapeo(k, encDe(a), a.conf);
+    const lista = (s) => s.split(',').map(x => x.trim()).filter(Boolean), partes = (k) => (st.archivos[k] || []).map(a => ({ file: a.file, conf: a.conf }));
     const L = layoutActual(), cfg = { bodega, estadosDisponibles: lista(estados), areasNoVendibles: lista(noVend).map(x => x.toLowerCase()), patron: L && L.formato ? L.formato.re_py : '.+' };
-    const archivos = { inventario: { ...uno('inventario'), corte: st.corte }, maestro: uno('maestro'), articulos: uno('articulos'), salidas: (st.archivos.salidas || []).map(a => ({ file: a.file, conf: a.conf })) };
+    const archivos = { inventario: partes('inventario'), maestro: partes('maestro'), articulos: partes('articulos'), salidas: partes('salidas'), corte: st.corte, corteArticulos: st.corteArt || st.corte };
     const prog = d.querySelector('#cgProg'); prog.hidden = false; d.querySelector('#cgProcesar').disabled = true;
     try {
       const r = await llamar('construir', { archivos, cfg }, ({ msg, p }) => { $msg(msg); prog.value = p || 0; });
@@ -90,7 +144,7 @@ export function instalarCarga() {
       location.reload();
     } catch (e) { $msg('No se pudo procesar: ' + e.message); d.querySelector('#cgProcesar').disabled = false; prog.hidden = true; }
   }
-  const abrirDlg = () => { pintar(); if (!d.open) d.showModal(); };
-  window.addEventListener('cedi:cargar', abrirDlg);
-  return { abrir: abrirDlg };
+  const abrir = () => { st.paso = 0; pintar(); if (!d.open) d.showModal(); };
+  window.addEventListener('cedi:cargar', abrir);
+  return { abrir };
 }

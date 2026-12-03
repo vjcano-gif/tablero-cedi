@@ -596,7 +596,7 @@ async function vFuentes() {
   v.innerHTML = `
   <div class="tarjeta"><h2>Datos cargados</h2><div class="pares">
     ${fila('Procesados en este navegador', esc(m.generado))}${fila('Bodega', esc(m.unidad_negocio))}</div>
-    <div class="nota-mini">Los archivos se leyeron en este equipo y no se subieron a ningún servidor. Para actualizar, use <b>Cargar datos…</b> con los archivos nuevos.</div></div>
+    <div class="nota-mini">Los archivos se leyeron en este equipo y no se subieron a ningún servidor. Para actualizar, use <b>Conectar fuentes…</b> con los archivos nuevos.</div></div>
   <div class="tarjeta"><h2>Cortes por fuente</h2><table class="tabla"><thead><tr><th>Fuente</th><th>Archivo utilizado</th><th>Corte</th><th>Rezago</th><th>Evidencia del corte</th></tr></thead><tbody>
     <tr><td>WMS (existencias físicas)</td><td>${esc(m.wms.archivo)}</td><td>${fechaCorta(m.wms.corte)}</td><td>${m.wms.rezago_dias} d</td><td>${esc(m.wms.evidencia_corte)}</td></tr>
     <tr><td>ERP (cantidad y valor contable)</td><td>${m.erp ? esc(m.erp.archivo) : '—'}</td><td>${m.erp ? fechaCorta(m.erp.corte) : '—'}</td><td>${m.erp ? m.erp.rezago_dias + ' d' : '—'}</td><td>${m.erp ? esc(m.erp.evidencia_corte) : 'Sin contable legible'}</td></tr>
@@ -702,7 +702,7 @@ async function iniciar() {
   try { await cargar(); }
   catch (e) {
     $('#hEstado').textContent = 'Sin datos';
-    $('#aviso').hidden = false; $('#aviso').innerHTML = 'Todavía no hay datos en este navegador. Use <b>Cargar datos…</b> y escoja sus archivos: se procesan aquí mismo y no se suben a ningún servidor.';
+    $('#aviso').hidden = false; $('#aviso').innerHTML = 'Todavía no hay datos en este navegador. Use <b>Conectar fuentes…</b>: escoja sus archivos o carpetas; se procesan aquí mismo y no se suben a ningún servidor.';
     CARGA.abrir(); return;
   }
   cabecera(); parametros();

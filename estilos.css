@@ -230,3 +230,14 @@ body.mapa-amplio:has(.vista-mapa:not([hidden])) .ayuda-flotante{display:none}
 .red-cols{display:grid;grid-template-columns:minmax(300px,580px) minmax(0,1fr);gap:14px;align-items:start}@media(max-width:1000px){.red-cols{grid-template-columns:1fr}}
 #v-red .ok{color:#2b8a3e;font-weight:700}#v-red .mal{color:#c92a2a;font-weight:700}
 .rd-chip{display:inline-block;background:#111;color:#fff;border-radius:10px;padding:0 7px;font-size:11px;font-weight:600;margin:0 2px 3px 0}.rd-chip a{color:#ffb4b4;cursor:pointer;margin-left:3px;text-decoration:none}
+
+/* asistente "Conectar fuentes" */
+.pasos { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 4px 0 12px; counter-reset: paso; }
+.pasos li { counter-increment: paso; }
+.pasos li button { border: 1px solid #ced4da; background: #f8f9fa; border-radius: 16px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.pasos li button::before { content: counter(paso) ". "; }
+.pasos li.actual button { background: #1c7ed6; border-color: #1c7ed6; color: #fff; font-weight: 600; }
+.pasos li.hecho button { background: #e6fcf5; border-color: #63e6be; }
+label.boton { display: inline-block; border: 1px solid #1c7ed6; color: #1c7ed6; border-radius: 6px; padding: 5px 12px; cursor: pointer; font-weight: 600; }
+label.boton:hover { background: #e7f5ff; }
+#dlgCarga details.tarjeta > summary { cursor: pointer; }

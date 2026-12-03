@@ -106,9 +106,11 @@ async function recorrerCSV(file, fn, alAvance) {
     if (done) break;
   }
 }
+export const FORMATOS = /\.(csv|txt|tsv|xlsx|xlsm|xls)$/i;   // lo que se puede leer (texto delimitado o Excel)
+const esTexto = (file) => /\.(csv|txt|tsv)$/i.test(file.name);
 /** Primeras 30 filas de un archivo y la fila que parece encabezado (para mostrar y adivinar el mapeo). */
 export async function muestra(file) {
-  if (/\.csv$|\.txt$/i.test(file.name)) {
+  if (esTexto(file)) {
     const enc = await codificacion(file), txt = new TextDecoder(enc).decode(await file.slice(0, 256 * 1024).arrayBuffer());
     const ls = txt.split(/\r?\n/).filter(Boolean).slice(0, 30), s = sep(ls[0] || ''), filas = ls.map(l => partirCSV(l, s));
     return { primeras: filas, filaEnc: filaEncabezado(filas) };
@@ -124,7 +126,7 @@ export function vista(m, filaEnc) {
 }
 /** Todas las filas de datos de un archivo como arreglos de celdas; filaEnc -1 = el archivo no tiene encabezado. */
 async function filasDe(file, filaEnc, fn, alAvance) {
-  if (/\.csv$|\.txt$/i.test(file.name)) return recorrerCSV(file, (c, n) => { if (n > filaEnc + 1) fn(c); }, alAvance);
+  if (esTexto(file)) return recorrerCSV(file, (c, n) => { if (n > filaEnc + 1) fn(c); }, alAvance);
   const X = await cargarXLSX(), wb = X.read(await file.arrayBuffer(), { type: 'array', cellDates: true, dense: true });
   const filas = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
   for (let i = filaEnc + 1; i < filas.length; i++) fn(filas[i]);
@@ -199,14 +201,27 @@ const estiba = (ancho, largo, zona) => zona === 'Modula' ? 'Bandeja Modula' : an
 const cm = (v) => { const x = num(v); return x != null && x > 0 && x < 5000 ? x : null; };
 function codificar(vals) { const cats = [...new Set(vals.map(v => v ?? '(sin dato)'))].sort(); const ix = new Map(cats.map((c, i) => [c, i])); return [vals.map(v => ix.get(v ?? '(sin dato)')), cats]; }
 
-/** archivos: { inventario: {file, conf, corte}, maestro?, articulos?, salidas: [{file, conf}] }; cfg: { bodega, estadosDisponibles, areasNoVendibles, patron } */
+/** Lee y une todas las partes de una fuente (un archivo o los archivos de una carpeta), cada una con su propio mapeo. */
+async function leerVarios(lista, msg, avance) {
+  const out = [];
+  for (const [k, x] of lista.entries()) {
+    const m = lista.length > 1 ? `${msg} (${k + 1} de ${lista.length}: ${x.file.name})` : msg;
+    for (const r of await leer(x.file, x.conf, p => avance(m, p))) out.push(r);
+  }
+  return out;
+}
+const nombres = (lista) => lista.length > 1 ? `${lista.length} archivos (${lista.map(x => x.file.name).join(', ')})` : lista[0].file.name;
+
+/** archivos: { inventario: [{file, conf}], maestro: [...], articulos: [...], salidas: [...], corte, corteArticulos }; cada fuente puede traer
+ * varios archivos (una carpeta) que se unen. cfg: { bodega, estadosDisponibles, areasNoVendibles, patron } */
 export async function construir(archivos, cfg, avance = () => {}) {
   const hoy = new Date().toISOString().slice(0, 10), rechazados = [], calidad = {};
   // ---------- inventario
   avance('Leyendo inventario…', 0);
-  const inv = archivos.inventario, crudo = await leer(inv.file, inv.conf, p => avance('Leyendo inventario…', p));
+  const inv = archivos.inventario || []; if (!inv.length) throw new Error('Falta el inventario.');
+  const crudo = await leerVarios(inv, 'Leyendo inventario…', avance);
   const ordI = {}; for (const k of ['f_rec', 'f_fifo', 'f_cad', 'f_mov']) ordI[k] = ordenFechas(crudo.slice(0, 5000).map(r => r[k]));
-  const corte = inv.corte || hoy, limite = sumarDias(corte, 1);
+  const corte = archivos.corte || hoy, limite = sumarDias(corte, 1);
   const w = [];
   for (const r of crudo) {
     const qty = num(r.qty), sku = txt(r.sku), ubic = txt(r.ubic); if (!(qty > 0) || !sku || !ubic) continue;
@@ -246,16 +261,16 @@ export async function construir(archivos, cfg, avance = () => {}) {
   }
   // ---------- maestro de artículos (opcional): costo, valor, sublínea, peso, volumen
   let erpInfo = null; const art = new Map();
-  if (archivos.articulos) {
+  if (archivos.articulos && archivos.articulos.length) {
     avance('Leyendo artículos…', 0);
-    const a = archivos.articulos, filas = await leer(a.file, a.conf, p => avance('Leyendo artículos…', p));
+    const a = archivos.articulos, filas = await leerVarios(a, 'Leyendo artículos…', avance), corteA = archivos.corteArticulos || corte;
     for (const r of filas) { const sku = txt(r.sku); if (!sku || art.has(sku)) continue;
       const o = { costo: num(r.costo), valor: num(r.valor), erp_total: num(r.erp_total), erp_disp: num(r.erp_disp), erp_reserv: num(r.erp_reserv), erp_restr: num(r.erp_restr),
         sublinea: txt(r.sublinea), marca: txt(r.marca), fam: txt(r.fam), peso_u: num(r.peso_u), vol_u: num(r.vol_u), f_alta: fecha(r.f_alta, 'dmy') };
       if (o.valor == null && o.costo != null && o.erp_total != null) o.valor = o.costo * o.erp_total;
       art.set(sku, o); }
     const conWms = [...art.keys()].filter(s => G.has(s));
-    erpInfo = { archivo: a.file.name, corte: a.corte || corte, rezago_dias: diasEntre(hoy, a.corte || corte), filas: filas.length, evidencia_corte: 'Fecha indicada al cargar el archivo',
+    erpInfo = { archivo: nombres(a), corte: corteA, rezago_dias: diasEntre(hoy, corteA), filas: filas.length, evidencia_corte: 'Fecha indicada al cargar el archivo',
       resumen: { articulos_contable: art.size, valor_total_contable: [...art.values()].reduce((t, o) => t + (o.valor || 0), 0), unidades_total_contable: [...art.values()].reduce((t, o) => t + (o.erp_total || 0), 0),
         articulos_con_existencia_wms: conWms.length, valor_articulos_con_existencia_wms: conWms.reduce((t, s) => t + (art.get(s).valor || 0), 0),
         articulos_con_saldo_sin_wms: [...art].filter(([s, o]) => o.erp_total > 0 && !G.has(s)).length, valor_con_saldo_sin_wms: [...art].filter(([s, o]) => o.erp_total > 0 && !G.has(s)).reduce((t, [, o]) => t + (o.valor || 0), 0),
@@ -316,13 +331,14 @@ export async function construir(archivos, cfg, avance = () => {}) {
   let maestroInfo = { disponible: false, nota: 'Sin maestro de ubicaciones: la geometría se infiere solo del inventario.' };
   const U = new Map();
   for (const x of w) if (!U.has(x.ubic)) U.set(x.ubic, { cod: x.ubic, area: x.area, est_ubic: x.est_ubic, en_maestro: 0, con_stock: 1 });
-  if (archivos.maestro) {
+  const hayMaestro = !!(archivos.maestro && archivos.maestro.length);
+  if (hayMaestro) {
     avance('Leyendo maestro de ubicaciones…', 0);
-    const mt = archivos.maestro, filas = await leer(mt.file, mt.conf, p => avance('Leyendo maestro de ubicaciones…', p)), ord = ordenFechas(filas.slice(0, 5000).map(r => r.f_conteo));
+    const mt = archivos.maestro, filas = await leerVarios(mt, 'Leyendo ubicaciones…', avance), ord = ordenFechas(filas.slice(0, 5000).map(r => r.f_conteo));
     for (const r of filas) { const cod = txt(r.cod); if (!cod) continue; const u = U.get(cod) || { cod, con_stock: 0 };
       Object.assign(u, { area: txt(r.area) || u.area, estado_m: txt(r.estado_m), alto: cm(r.alto), largo: cm(r.largo), ancho: cm(r.ancho), acceso: txt(r.acceso), categoria: txt(r.categoria), zona_rec: txt(r.zona_rec), f_conteo: fecha(r.f_conteo, ord), en_maestro: 1 });
       U.set(cod, u); }
-    maestroInfo = { disponible: true, archivo: mt.file.name, filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
+    maestroInfo = { disponible: true, archivo: nombres(mt), filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
   }
   const patron = new RegExp('^(?:' + String(cfg.patron || '.+').replace(/^\(\?i\)/, '') + ')$', 'i');   // el formato guardado trae la marca (?i) de Python
   const ub = [...U.values()].sort((a, b) => a.cod < b.cod ? -1 : a.cod > b.cod ? 1 : 0);
@@ -334,7 +350,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
   const cs = ub.filter(u => u.con_stock), em = ub.filter(u => u.en_maestro);
   calidad.ubicaciones = { maestro_total: em.length, maestro_codigo_valido: em.filter(u => u.valida).length, maestro_excepciones: em.filter(u => !u.valida).length,
     wms_con_stock: cs.length, wms_codigo_valido: cs.filter(u => u.valida).length, wms_excepciones: cs.filter(u => !u.valida).length,
-    wms_no_en_maestro: archivos.maestro ? cs.filter(u => !u.en_maestro).length : 0, wms_validas_no_en_maestro: archivos.maestro ? cs.filter(u => !u.en_maestro && u.valida).slice(0, 50).map(u => u.cod) : [],
+    wms_no_en_maestro: hayMaestro ? cs.filter(u => !u.en_maestro).length : 0, wms_validas_no_en_maestro: hayMaestro ? cs.filter(u => !u.en_maestro && u.valida).slice(0, 50).map(u => u.cod) : [],
     maestro_validas_sin_stock: em.filter(u => u.valida && !u.con_stock).length };
   const exc = new Map(); for (const x of w) if (!patron.test(x.ubic)) { const p = (x.ubic.match(/^[A-Za-z]+/) || ['(otro)'])[0], e = exc.get(p) || { prefijo: p, u: new Set(), partidas: 0, unidades: 0 }; e.u.add(x.ubic); e.partidas++; e.unidades += x.qty; exc.set(p, e); }
   calidad.excepciones_por_prefijo = [...exc.values()].map(e => ({ prefijo: e.prefijo, ubicaciones: e.u.size, partidas: e.partidas, unidades: e.unidades })).sort((a, b) => b.unidades - a.unidades);
@@ -366,7 +382,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
     h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null) };
   const firma = `${hoy}-${Date.now().toString(36)}`;
   const meta = { generado: new Date().toLocaleString('es-CO'), firma, unidad_negocio: cfg.bodega || 'Mi bodega', hoy,
-    wms: { archivo: inv.file.name, corte, rezago_dias: diasEntre(hoy, corte), evidencia_corte: 'Fecha de corte indicada al cargar el inventario', filas: crudo.length, partidas: w.length, articulos: gs.length, unidades: w.reduce((t, x) => t + x.qty, 0) },
+    wms: { archivo: nombres(inv), corte, rezago_dias: diasEntre(hoy, corte), evidencia_corte: 'Fecha de corte indicada al cargar el inventario', filas: crudo.length, partidas: w.length, articulos: gs.length, unidades: w.reduce((t, x) => t + x.qty, 0) },
     erp: erpInfo, ventas: { ...ventasInfo, archivos: ventasInfo.archivos || [], rezago_dias: hayV ? diasEntre(hoy, ventasInfo.corte) : null },
     maestro: maestroInfo, pendientes: [], rechazados, calidad,
     categorias: CATEGORIAS.map(c => ({ id: c, nombre: NOMBRE_CAT[c] })), estados: eNom, rangos_edad: RANGOS_EDAD.map(r => r[2]),

@@ -6,20 +6,31 @@ Tablero de inventario con gemelo 3D de la bodega y slotting. Funciona en el nave
 
 ## Cómo se usa
 
-1. Abra la página y pulse **Cargar datos…**.
-2. Escoja sus archivos (Excel `.xlsx` o CSV). Para cada uno, revise qué columna corresponde a cada campo. El tablero lo propone solo según los encabezados y lo recuerda para la próxima vez.
-3. Pulse **Procesar y abrir el tablero**.
+Al entrar, el asistente **Conectar fuentes** lo guía paso a paso:
+
+1. Nombre de la bodega.
+2. Inventario (obligatorio).
+3. Ubicaciones.
+4. Artículos.
+5. Salidas.
+6. Revisar y procesar.
+
+En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una carpeta se unen todos los archivos legibles, también los de subcarpetas.
+
+- Formatos: CSV, TXT y TSV (separados por coma, punto y coma, tabulador o barra) y Excel XLSX, XLSM y XLS.
+- Para cada archivo, el tablero propone qué columna es cada campo según los encabezados y lo recuerda para la próxima vez.
+- Los archivos con los mismos encabezados comparten el mapeo: corrija uno y se aplica a todos.
 
 ## Archivos
 
-| Archivo | ¿Obligatorio? | Campos (* = requerido) |
+| Fuente | ¿Obligatoria? | Campos (* = requerido) |
 |---|---|---|
 | Inventario por ubicación | Sí | Artículo*, Ubicación*, Cantidad*, Descripción, Área, Estado, LPN, Fecha de recepción, Fecha FIFO, Caducidad, Último movimiento |
-| Maestro de ubicaciones | No | Ubicación*, Área, Alto / Largo / Ancho (cm), Zona de recogida (picking / reserva), Estado, Fecha de conteo |
-| Maestro de artículos / contable | No | Artículo*, Costo, Valor, Saldos, Sublínea, Marca, Peso, Volumen |
-| Ventas y traslados (salidas) | No, varios archivos | Fecha*, Artículo*, Cantidad* |
+| Ubicaciones (visualización de ubicaciones del WMS) | No | Ubicación*, Área, Alto / Largo / Ancho (cm), Zona de recogida (picking / reserva), Estado, Fecha de conteo |
+| Artículos / contable | No | Artículo*, Costo, Valor, Saldos, Sublínea, Marca, Peso, Volumen |
+| Ventas y traslados (salidas) | No | Fecha*, Artículo*, Cantidad* |
 
-- **Archivos sin fila de encabezado:** ponga 0 en "Fila del encabezado" y elija las columnas por número.
+- **Archivos sin fila de encabezado:** ponga 0 en "Fila del encabezado" y elija las columnas por número. Si hay filas de título antes del encabezado, indique en qué fila está.
 - **Salidas con otras bodegas o motivos:** use los filtros. Por ejemplo, Unidad = MI_BODEGA y Motivo = VENTA.
 - **Fechas repetidas:** si una fecha aparece en varios archivos de salidas, se toma del archivo que trae más líneas ese día, para no duplicar exportaciones que se solapan.
 - **Archivos grandes:** los CSV de varios GB se leen por partes.

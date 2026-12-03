@@ -2,7 +2,7 @@
 const G = {
   general: ['Cabecera y datos', [
     ['Cortes (WMS, Ventas, ERP)', 'Fecha de cada fuente y cuántos días de atraso tiene. Son cortes distintos: comparar WMS con ERP no es una conciliación del mismo día.'],
-    ['Cargar datos', 'Escoge los archivos de inventario, maestro de ubicaciones, artículos y salidas (ventas y traslados). Se procesan en este navegador y no se suben a ningún servidor. El tablero recuerda qué columna es cada campo para la próxima vez.'],
+    ['Conectar fuentes', 'Asistente paso a paso: inventario, ubicaciones, artículos y salidas (ventas y traslados). Cada fuente puede ser uno o varios archivos o una carpeta (se unen sus archivos CSV, TXT, TSV, XLSX, XLSM o XLS). Se procesan en este navegador y no se suben a ningún servidor. El tablero recuerda qué columna es cada campo para la próxima vez.'],
     ['Parámetros', 'Días objetivo de inventario, umbral de baja cobertura (riesgo de agotamiento), umbral de sobrestock, edad para considerar stock antiguo, ventana para “sin venta” y media (30 o 90 días) usada en la cobertura. Son valores de trabajo, no política aprobada; se guardan en este navegador.'],
     ['Exportar', 'Todas las tablas exportan a CSV la selección completa (no solo las filas visibles), con los cortes al final.'],
   ]],
