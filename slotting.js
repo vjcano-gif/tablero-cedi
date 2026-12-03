@@ -9,7 +9,16 @@ export const P_SLOT = { abcA: 80, abcB: 95, alturaDorada: 1.2, pesoPesado: 15, d
   capResurt: 0,     // resurtidos de picking que la operación alcanza a hacer por día (0 = sin definir)
   velPick: 1,       // m/s caminando con el equipo de picking (supuesto, ajustable)
   lineasViaje: 1,   // líneas que se recogen en un mismo viaje (1 = cada línea es un viaje: el ahorro máximo)
-  minResurt: 10 };  // minutos que toma un resurtido de picking (supuesto, ajustable)
+  minResurt: 10,    // minutos que toma un resurtido de picking (supuesto, ajustable)
+  // Regla para artículos nuevos y sin venta (la pregunta la pestaña Slotting antes de proponer tareas)
+  nuevoDias: 60,       // nuevo = creado (fecha de alta) o recibido por primera vez hace estos días o menos
+  nuevoComo: 'B',      // 'A' | 'B' | 'C' | 'reserva': cómo se ubica un nuevo mientras no tiene historia de ventas (piso: si ya vende más, manda su venta)
+  sinVenta: 'liberar', // 'liberar' (solo sale de oro) | 'bronce' (todas sus caras a bronce) | 'reserva' (a reserva, libera picking) | 'dejar'
+};
+export const POLITICA = {
+  nuevoComo: { A: 'Como un A: ubicación oro, cerca de la salida y a la altura de la mano', B: 'Como un B: plata o mejor', C: 'Como un C: bronce', reserva: 'En reserva hasta que tenga ventas' },
+  sinVenta: { liberar: 'Solo sacarlos de las ubicaciones oro', bronce: 'Pasar todas sus posiciones de picking a bronce', reserva: 'Pasarlos a reserva y liberar sus posiciones de picking', dejar: 'Dejarlos donde están' },
+};
 export const ZONAS_PICKING = ['Picking', 'Picking a todo nivel', 'Modula'];
 export const CLASES_ABC = ['A', 'B', 'C', 'S', 'F', 'P'];
 export const NOM_ABC = { A: 'A · alta frecuencia', B: 'B · media', C: 'C · baja', S: 'Sin venta en 90 d', F: 'Sin fuente de ventas', P: 'Pendiente de clasificación' };
@@ -66,10 +75,16 @@ export function calcularSlotting(E, Pin = {}) {
   const totL = conLineas.reduce((s, it) => s + it.l90, 0); let acum = 0;
   for (const it of conLineas) { acum += it.l90; const pct = 100 * acum / totL; abc[it.idx] = pct - 100 * it.l90 / totL < P.abcA ? 'A' : pct - 100 * it.l90 / totL < P.abcB ? 'B' : 'C'; }
   for (const it of E.items) if (!abc[it.idx]) abc[it.idx] = it.clase === 'F' ? 'F' : it.clase === 'P' ? 'P' : 'S';
+  // artículos nuevos: sin historia suficiente, se ubican según la regla del usuario (como piso: si su venta ya da una clase mejor, se queda con esa)
+  const corte = E.meta && E.meta.wms ? E.meta.wms.corte : null, rango = { A: 1, B: 2, C: 3, S: 4 }, nuevos = new Set();
+  const esNuevo = (it) => { if (!(P.nuevoDias > 0)) return false;
+    if (it.f_alta && corte) return (Date.parse(corte) - Date.parse(it.f_alta)) / 864e5 <= P.nuevoDias;
+    return !(it.l90 > 0) && !it.ult_venta && it.edad_max != null && it.edad_max <= P.nuevoDias; };   // sin fecha de alta: nunca se ha vendido y su partida más antigua llegó hace pocos días (un artículo que rota mucho también tiene stock reciente)
+  for (const it of E.items) if (rango[abc[it.idx]] && esNuevo(it)) { nuevos.add(it.idx); if (rango[P.nuevoComo] && rango[P.nuevoComo] < rango[abc[it.idx]]) abc[it.idx] = P.nuevoComo; }
 
   // ---- artículos
   const art = E.items.map(it => {
-    const a = { idx: it.idx, abc: abc[it.idx], qPick: 0, qRes: 0, qOtra: 0, qDorada: 0, ubPick: 0, ubPickDorada: 0, ubRes: 0, ubMulti: 0, altoPeso: false, zonas: new Set(),
+    const a = { idx: it.idx, abc: abc[it.idx], nuevo: nuevos.has(it.idx), qPick: 0, qRes: 0, qOtra: 0, qDorada: 0, ubPick: 0, ubPickDorada: 0, ubRes: 0, ubMulti: 0, altoPeso: false, zonas: new Set(),
       caras: [], capPick: 0, capEst: false, diasCap: null, resurt: null, resU: null, resQ: 0 };
     const vistas = new Set();
     for (const d of E.detPorItem[it.idx]) {
@@ -157,6 +172,7 @@ export function calcularSlotting(E, Pin = {}) {
   const matriz = [...mat.values()];
   for (const m of matriz) { m.nRefs = m.refs.size; delete m.refs; m.llen.sort((a, b) => a - b); m.llenMed = m.llen.length ? m.llen[Math.floor(m.llen.length / 2)] : null; m.nLlen = m.llen.length; delete m.llen; }
   matriz.sort((a, b) => ZONAS_ORDEN(a.zona) - ZONAS_ORDEN(b.zona) || b.def - a.def);
+  kpi.nuevos = nuevos.size;
   return { P, ub, art, abc, kpi, matriz, ubAbc, totL, fmt: firmaFormato() };
 }
 const ZONAS_ORDEN = (z) => { const i = ['Picking', 'Picking a todo nivel', 'Modula', 'Reserva', 'Averías', 'Otra / sin zona'].indexOf(z); return i < 0 ? 9 : i; };
@@ -174,6 +190,7 @@ export const TAREAS = {
   ASIGNAR: ['Crear posición de picking', 'Se pide con frecuencia y solo está en reserva.'],
   SIN_RESPALDO: ['Sin respaldo en reserva', 'Picking por agotarse y no hay stock en reserva para resurtir: avisar a compras / abastecimiento.'],
   LIBERAR: ['Liberar ubicación oro', 'Ubicación oro ocupada por un artículo C o sin venta: dejarla para un A.'],
+  SIN_VENTA: ['Reubicar sin venta', 'Artículo sin venta en 90 días: a bronce o a reserva, según la regla definida para los sin venta.'],
 };
 export const NOM_MED = ['Sin calificar', 'Oro', 'Plata', 'Bronce'];
 const familia = (zona) => zona === 'Modula' ? 'M' : 'P';   // una Modula solo se cambia por otra bandeja de Modula
@@ -277,12 +294,12 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     if (libreAntes) usada.delete(cara.u);   // el destino es su propia cara: no se "consume"
   }
   // 4) A / B solo en reserva → crear posición de picking (oro para A, plata o mejor para B) en el área donde está su reserva
-  for (const a of AB) {
+  for (const a of [...AB, ...art.filter(x => x.nuevo && x.abc === 'C')]) {   // los nuevos que la regla ubica como C van a bronce
     if (a.qPick > 0 || !(a.resQ > 0) || a.resU == null) continue; const it = E.items[a.idx], ar = area[a.resU], need = Math.max(1, Math.ceil((a.media || 0) * minD));
-    const dest = buscar(vac.get(ar), it, { maxMed: a.abc === 'A' ? 1 : 2, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: 1, fam: 'P' });
+    const dest = buscar(vac.get(ar), it, a.abc === 'C' ? { maxMed: 3, minMed: 3, minCap: need, fam: 'P' } : { maxMed: a.abc === 'A' ? 1 : 2, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: 1, fam: 'P' });
     const cD = dest != null ? (capEn(dest, it) ?? a.resQ) : null, q = dest != null ? Math.min(a.resQ, cD) : null;
-    nueva('ASIGNAR', a.abc === 'A' ? 86 : 68, a, { de: a.resU, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
-      nota: dest == null ? 'No hay ubicación de picking vacía en el área ' + ar + '.' : '' });
+    nueva('ASIGNAR', a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45, a, { de: a.resU, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
+      nota: (a.nuevo ? `Artículo nuevo: se ubica como ${a.abc} según la regla de nuevos. ` : '') + (dest == null ? 'No hay ubicación de picking vacía en el área ' + ar + '.' : '') });
   }
   // 5) A con picking por agotarse y sin reserva
   for (const a of AB) { if (a.abc !== 'A' || a.diasCara == null || a.diasCara >= minD || a.resQ > 0 || !a.caras.length) continue;
@@ -290,8 +307,20 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   // 6) Oro ocupada por C / sin venta (las que no entraron en un intercambio) → bronce vacía de su área, o a reserva
   for (const [ar, lista] of oroCS) for (const u of lista) {
     if (usada.has(u)) continue; let i = -1, q = -1; for (const [j, qj] of ub[u].qi) if (qj > q) { q = qj; i = j; } if (i < 0) continue;
-    const a = art[i], it = E.items[i], dest = buscar(vac.get(ar), it, { maxMed: 3, minMed: 3, minCap: q, fam: familia(ub[u].zona), volMin: ub[u].volCm3 });
+    const a = art[i], it = E.items[i]; if (a.nuevo || (a.abc === 'S' && P.sinVenta === 'dejar')) continue;
+    const dest = buscar(vac.get(ar), it, { maxMed: 3, minMed: 3, minCap: q, fam: familia(ub[u].zona), volMin: ub[u].volCm3 });
     nueva('LIBERAR', a.abc === 'S' ? 55 : 50, a, { de: u, a: dest, q, nota: dest == null ? 'Sin bronce vacía en el área: pasar a reserva.' : '' });
+  }
+  // 7) Sin venta (no nuevos) según la regla: todas sus caras a bronce, o a reserva
+  if (P.sinVenta === 'bronce' || P.sinVenta === 'reserva') for (const a of art) {
+    if (a.abc !== 'S' || a.nuevo || !a.caras.length) continue; const it = E.items[a.idx];
+    for (const c of a.caras) {
+      if (usada.has(c.u) || tareas.some(t => t.de === c.u && t.i === a.idx)) continue;
+      if (P.sinVenta === 'bronce') { if (med[c.u] === 3) continue;
+        const dest = buscar(vac.get(area[c.u]), it, { maxMed: 3, minMed: 3, minCap: c.q, fam: familia(ub[c.u].zona), volMin: ub[c.u].volCm3 });
+        nueva('SIN_VENTA', 30, a, { de: c.u, a: dest, q: c.q, nota: dest == null ? 'Sin bronce vacía en el área: pasar a reserva.' : 'Regla de sin venta: a bronce.' }); }
+      else nueva('SIN_VENTA', 25, a, { de: c.u, a: null, q: c.q, nota: 'Regla de sin venta: pasar a reserva y liberar esta posición de picking.' });
+    }
   }
   tareas.sort((x, y) => y.prio - x.prio); tareas.forEach((t, k) => { t.n = k + 1; });
   const porUbic = new Map(), porItem = new Map(), porTipo = Object.fromEntries(Object.keys(TAREAS).map(k => [k, 0]));
@@ -360,7 +389,7 @@ export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}) {
   const mover = (i, de, a) => { const m = caras.get(i); if (m && m.has(de)) { const q = m.get(de); m.delete(de); m.set(a, (m.get(a) || 0) + q); } };
   const vistos = new Set();
   for (const t of Q.tareas) {
-    if (t.a == null || !['A_ORO', 'AMPLIAR', 'ASIGNAR', 'LIBERAR'].includes(t.tipo)) continue;
+    if (t.a == null || !['A_ORO', 'AMPLIAR', 'ASIGNAR', 'LIBERAR', 'SIN_VENTA'].includes(t.tipo)) continue;
     const k = t.i + '|' + t.de; if (vistos.has(k)) continue; vistos.add(k);
     if (t.swap) { let i = -1, q = -1; for (const [j, qj] of S.ub[t.a].qi) if (qj > q) { q = qj; i = j; } if (i >= 0 && t.de != null) mover(i, t.a, t.de); }   // el C del destino pasa al origen
     if (t.tipo === 'ASIGNAR') caras.set(t.i, new Map([[t.a, t.q || 1]])); else if (t.de != null) mover(t.i, t.de, t.a);

@@ -4,7 +4,7 @@ import { crearMapa } from './mapa.js';
 import { instalarCarga } from './carga.js';
 import { crearDDMRP } from './ddmrp.js';
 import { instalarAyuda } from './ayuda.js';
-import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, firmaFormato, claseCob, P_SLOT, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
+import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
@@ -424,10 +424,38 @@ function fraseTarea(t, html = true) {
     case 'AMPLIAR': return t.a == null ? `Posición ${U(t.de)}: caben ${N(t.capAntes)} u y se venden ${N(t.media, nf1)} al día.${n}` : `Mover de ${U(t.de)} a ${U(t.a)} (${M(t.medDesp)}, vacía): la capacidad pasa de ${N(t.capAntes)} a ${N(t.capDesp)} u.${n}`;
     case 'ASIGNAR': return t.a == null ? `Solo está en la reserva ${U(t.de)}.${n}` : `Bajar ${N(t.q)} u de la reserva ${U(t.de)} a ${U(t.a)} (${M(t.medDesp)}, vacía).${n}`;
     case 'SIN_RESPALDO': return `Quedan ${N(t.q)} u en picking (${U(t.de)}), para ${dD(t.hoy)}, y no hay stock en reserva.`;
+    case 'SIN_VENTA': return t.a == null ? `${N(t.q)} u en ${U(t.de)} (${M(t.medAntes)}).${n}` : `Mover ${N(t.q)} u de ${U(t.de)} (${M(t.medAntes)}) a ${U(t.a)} (bronce, vacía).${n}`;
     default: return t.a == null ? `${N(t.q)} u en ${U(t.de)} (oro).${n}` : `Mover ${N(t.q)} u de ${U(t.de)} (oro) a ${U(t.a)} (bronce, vacía).${n}`;
   }
 }
 const enlazarUbic = (raiz) => raiz.querySelectorAll('[data-ub]').forEach(a => a.onclick = (e) => { e.stopPropagation(); $('#cajon').hidden = true; ir('mapa'); E.mapa.irAUbic(a.dataset.ub); });
+
+// Regla para artículos nuevos y sin venta: se pregunta antes de proponer tareas (una vez por bodega; se puede cambiar)
+const clavePolitica = () => 'cedi.politicaOk.' + (E.meta.unidad_negocio || '');
+function tarjetaPolitica(S) {
+  const P = E.P, ok = localStorage.getItem(clavePolitica()), sv = S.art.filter(a => a.abc === 'S' && !a.nuevo && a.caras.length).length;
+  const radios = (k) => Object.entries(POLITICA[k]).map(([v, t]) => `<label style="display:block"><input type="radio" name="pol_${k}" value="${v}" ${P[k] === v ? 'checked' : ''}> ${esc(t)}</label>`).join('');
+  const form = `<div class="dos"><div><h3>1. ¿Cuándo un artículo es nuevo?</h3><label>Creado (fecha de alta) o recibido por primera vez hace
+      <input type="number" id="pol_nuevoDias" min="0" step="1" value="${P.nuevoDias}" style="width:70px"> días o menos</label>
+      <div class="nota-mini">Sin fecha de alta en el archivo de artículos: nuevo = nunca se ha vendido y su partida más antigua llegó en esos días. Hoy: <b>${N(S.kpi.nuevos)}</b> artículos nuevos.</div>
+      <h3>2. ¿Dónde se ubica un artículo nuevo mientras no tiene historia de ventas?</h3>${radios('nuevoComo')}
+      <div class="nota-mini">Es un piso: si el artículo ya vende lo suficiente para una clase mejor, se queda con esa.</div></div>
+    <div><h3>3. ¿Qué se hace con los artículos sin venta en 90 días?</h3>${radios('sinVenta')}
+      <div class="nota-mini">Hoy hay <b>${N(sv)}</b> artículos sin venta (no nuevos) con posición de picking. Los nuevos nunca se tratan como sin venta.</div></div></div>
+    <div class="fila botones"><button type="button" id="polGuardar">Guardar regla y recalcular tareas</button></div>`;
+  return ok ? `<details class="tarjeta"><summary><b>Regla para artículos nuevos y sin venta:</b> nuevo hasta ${N(P.nuevoDias)} días · ${esc(POLITICA.nuevoComo[P.nuevoComo])} · sin venta: ${esc(POLITICA.sinVenta[P.sinVenta].toLowerCase())} <span class="enlace">Cambiar</span></summary>${form}</details>`
+    : `<div class="tarjeta" style="border:2px solid #f59f00"><h2>Antes de usar las tareas: ¿qué hacemos con los artículos nuevos y sin venta?</h2>
+      <p class="nota-mini">El slotting ordena por frecuencia de venta, así que un artículo recién creado o sin ventas no tiene con qué ubicarse. Responda estas tres preguntas; mientras tanto las tareas usan la respuesta marcada.</p>${form}</div>`;
+}
+function enlazarPolitica() {
+  const b = $('#polGuardar'); if (!b) return;
+  b.onclick = () => {
+    const d = +$('#pol_nuevoDias').value; if (d >= 0) E.P.nuevoDias = d;
+    for (const k of ['nuevoComo', 'sinVenta']) { const r = document.querySelector(`input[name="pol_${k}"]:checked`); if (r) E.P[k] = r.value; }
+    localStorage.setItem('cedi.params', JSON.stringify(E.P)); localStorage.setItem(clavePolitica(), '1');
+    recalcular(); E.mapa.refrescarColores(); vSlotting();
+  };
+}
 
 async function vSlotting() {
   const v = $('#v-slotting');
@@ -448,6 +476,7 @@ async function vSlotting() {
   const sobra = P.capResurt > 0 ? c.resurt - P.capResurt : null, Ah = ahorroSlotting(E, S, Q, P), km = (m) => N(m / 1000, nf1) + ' km';
   const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(E, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P) : null;
   v.innerHTML = `
+  ${tarjetaPolitica(S)}
   <div class="tarjeta"><h2>Slotting · calidad, cobertura de las posiciones y tareas</h2>
     <div class="nota-mini">Meta: <b>las ubicaciones oro con los artículos A</b> (los que más líneas de pedido generan) y <b>cada posición de picking con tamaño para aguantar al menos ${P.diasCaraMin} días</b> de venta sin resurtir.
     <b>Cobertura de la posición</b> = unidades que caben (volumen de la ubicación × ${P.aprovecha} % ÷ volumen unitario del ERP; nunca menos de lo que ya tiene guardado) ÷ venta diaria de 90 d. Si el artículo tiene varias caras, se suman.
@@ -512,6 +541,7 @@ async function vSlotting() {
   $('#sqTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vSlotting.t2); vSlotting.t2 = setTimeout(cambio, 200); };
   v.querySelectorAll('[data-tt]').forEach(el => el.onclick = () => { F.tipo = F.tipo === el.dataset.tt ? '' : el.dataset.tt; $('#sqTipo').value = F.tipo; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   v.querySelectorAll('tr[data-ga].clic').forEach(el => el.onclick = () => { F.area = el.dataset.ga === 'Todas' ? '' : el.dataset.ga; F.zona = el.dataset.gz === 'Todas' ? '' : el.dataset.gz; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+  enlazarPolitica();
   $('#sqAplicar').onclick = () => { for (const id of ['diasCaraMin', 'diasCaraMax', 'aprovecha', 'capResurt', 'velPick', 'minResurt']) { const x = +$('#sq_' + id).value; if (x > 0 || (id === 'capResurt' && x === 0)) E.P[id] = x; }
     localStorage.setItem('cedi.params', JSON.stringify(E.P)); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
   pintar(); vSlottingDetalle();
