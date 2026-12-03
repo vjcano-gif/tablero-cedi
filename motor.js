@@ -368,8 +368,9 @@ export async function construir(archivos, cfg, avance = () => {}) {
         else if (f && f >= ini90 && f <= corteV) { x.canc90 = (x.canc90 || 0) + q; x.lcanc90 = (x.lcanc90 || 0) + 1; cancT += q; lcancT++; } }
       const resumenEstados = { pendiente: pendT, calificada: califT, cancelado90: cancT, lineasCanceladas90: lcancT, archivos: porArchivo.filter(a => a.estados).map(a => ({ archivo: a.archivo, ...a.estados })) };
       const dias = [...new Set(salidas.map(o => o.fecha))].sort(), inter = []; let a0 = dias[0], p = dias[0];
-      for (const d of dias.slice(1)) { if (diasEntre(d, p) > 3) { inter.push([a0, p]); a0 = d; } p = d; } inter.push([a0, p]);
-      const cubre = (a, b) => inter.some(([i, f]) => i <= sumarDias(a, 2) && f >= b);
+      const TOL = 4;   // días seguidos sin salidas que se toleran (fin de semana con festivo, Semana Santa); más es un hueco en los datos
+      for (const d of dias.slice(1)) { if (diasEntre(d, p) > TOL + 1) { inter.push([a0, p]); a0 = d; } p = d; } inter.push([a0, p]);
+      const cubre = (a, b) => inter.some(([i, f]) => i <= sumarDias(a, TOL) && f >= b);
       const sg = new Map(); for (const o of salidas) if (o.fecha >= ini90 && G.has(o.sku)) sg.set(o.fecha, (sg.get(o.fecha) || 0) + o.qty);
       for (let d = ini90; d <= corteV; d = sumarDias(d, 1)) serie.push([d, sg.get(d) || 0]);
       diarias = salidas.filter(o => o.fecha >= sumarDias(corteV, -119) && G.has(o.sku)).map(o => [o.sku, o.fecha, o.qty]);
@@ -379,7 +380,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
         regla_demanda: 'Demanda = cantidades positivas de los archivos de salidas (ventas y traslados) que pasan los filtros de cada archivo.',
         clave_deduplicacion: 'Cada fecha se toma de un solo archivo: el que trae más líneas de ese día.', motivos: [], solape: { dias_en_mas_de_un_archivo: 0, lineas_descartadas_por_solape: 0, pares: [] },
         evidencia_historica: null, unidad: 'La del archivo de salidas.',
-        archivos: porArchivo.map(a => ({ archivo: a.archivo, filas: a.filas, duplicadas_exactas: a.repetidas, fechas_invalidas: a.malas, dias_usados: [...a.lineasDia.keys()].filter(f => duenio.get(f).i === porArchivo.indexOf(a)).length })),
+        archivos: porArchivo.map(a => ({ archivo: a.archivo, filas: a.filas, duplicadas_exactas: a.repetidas, fechas_invalidas: a.malas, dias_usados: [...a.lineasDia.keys()].filter(f => duenio.get(f).i === porArchivo.indexOf(a)).length, ...(() => { const ds = [...a.lineasDia.keys()].sort(), propios = ds.filter(f => duenio.get(f).i === porArchivo.indexOf(a)); return { min_fecha: ds[0] || null, max_fecha: ds.at(-1) || null, lineas_usadas: propios.reduce((t, f) => t + a.lineasDia.get(f), 0) }; })() })),
         traslados: { archivos: [], lineas_ventana: 0, posteriores_al_corte: 0, desde: null, hasta: null, unidades_90d: 0, ventas_90d: 0 },
         estados: resumenEstados,
         v90_total_universo_con_stock: [...G.keys()].reduce((t, s) => t + (L[s] ? L[s].v90 : 0), 0) };
@@ -450,7 +451,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
     categorias: CATEGORIAS.map(c => ({ id: c, nombre: NOMBRE_CAT[c] })), estados: eNom, rangos_edad: RANGOS_EDAD.map(r => r[2]),
     zonas: zoN, estibas: teN, estados_ubic_wms: euN, areas: arN, estados_maestro: emN, accesos: acN,
     clasificacion: { M: gs.length, F: 0, P: 0, manual: 0, regla: 'Todos los artículos del inventario se analizan con sus salidas.' },
-    config: { estados_disponibles: cfg.estadosDisponibles, areas_no_vendibles: cfg.areasNoVendibles, minutos_actualizacion: 0, leer_archivos_solo_nube: false, dias_tolerancia_hueco_ventas: 2 },
+    config: { estados_disponibles: cfg.estadosDisponibles, areas_no_vendibles: cfg.areasNoVendibles, minutos_actualizacion: 0, leer_archivos_solo_nube: false, dias_tolerancia_hueco_ventas: 4 },
     serie_global_90d: serie, cortes_distintos: true, web: true };
   // ---------- historial de existencias por artículo (una foto por día, p. ej. el contable del ERP): base de DDMRP.
   // Sin fuente de historial queda un solo punto: el inventario actual.
