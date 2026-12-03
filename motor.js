@@ -154,9 +154,11 @@ const verdad = (v) => v != null && /^(checked|si|sí|s|x|1|true|verdadero|yes|y)
 function fecha(v, orden) {
   if (v == null || v === '') return null;
   if (v instanceof Date) return isNaN(v) ? null : new Date(v.getTime() - v.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-  if (typeof v === 'number') return v > 20000 && v < 80000 ? new Date(Date.UTC(1899, 11, 30) + v * 864e5).toISOString().slice(0, 10) : null;
+  if (typeof v === 'number' && v < 1e7) return v > 20000 && v < 80000 ? new Date(Date.UTC(1899, 11, 30) + v * 864e5).toISOString().slice(0, 10) : null;   // número de serie de Excel
   const s = String(v).trim(); let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = s.match(/^((?:19|20)\d\d)(\d\d)(\d\d)(\d{4}|\d{6})?$/);   // compacta del WMS: 20260922 o 20260922140527
+  if (m) return +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? `${m[1]}-${m[2]}-${m[3]}` : null;
   m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/); if (!m) return null;
   const [a, b] = orden === 'mdy' ? [m[2], m[1]] : [m[1], m[2]], y = m[3].length === 2 ? '20' + m[3] : m[3];
   if (+b > 12 || +a > 31) return null; return `${y}-${b.padStart(2, '0')}-${a.padStart(2, '0')}`;
