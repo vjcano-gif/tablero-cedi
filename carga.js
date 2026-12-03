@@ -78,6 +78,8 @@ export function instalarCarga() {
       <p class="nota-mini">Formatos: CSV, TXT o TSV (separados por coma, punto y coma o tabulador) y Excel XLSX, XLSM o XLS. Una carpeta une todos sus archivos (también los de subcarpetas).</p>
       ${ign.length ? `<p class="nota-mini">No se leen (formato distinto): ${ign.slice(0, 8).map(esc).join(', ')}${ign.length > 8 ? ` y ${ign.length - 8} más` : ''}.</p>` : ''}
       ${f.k === 'historial' && l.length ? `<p class="nota-mini"><b>${new Set(l.map(a => a.fecha)).size} días</b>, del ${esc([...l.map(a => a.fecha)].sort()[0])} al ${esc([...l.map(a => a.fecha)].sort().at(-1))}. Varios archivos con la misma fecha se suman.</p>` : ''}
+      ${f.k === 'maestro' ? `<div class="rejilla-form"><label>Palabras que identifican zonas de reserva (en la zona de recogida)<input id="cgReserva" value="${esc(localStorage.getItem('cedi.palReserva') ?? 'almacenamiento, reabasto, respaldo, reserva, altura')}"></label></div>
+        <p class="nota-mini">Una ubicación cuya zona de recogida tenga alguna de estas palabras es <b>reserva</b> (de ahí se baja con equipo); las demás de picking son <b>picking</b>. Ej.: si lo de alturas lo baja un montacargas, deje “altura”. Después de procesar, en Fuentes y calidad se ve qué quedó en cada zona.</p>` : ''}
       ${l.length > 1 && f.k !== 'historial' ? `<p class="nota-mini"><b>${l.length} archivos</b> se unirán. Los que tienen los mismos encabezados comparten el mapeo: corrija uno y se aplica a todos.</p>` : ''}
       ${l.map((a, i) => tarjeta(f.k, i, a)).join('')}`;
   };
@@ -144,6 +146,7 @@ export function instalarCarga() {
       t.querySelector('[data-enc]').onchange = (e) => { a.conf.filaEnc = Math.max(0, +e.target.value || 0) - 1; a.conf.mapeo = adivinarMapeo(k, encDe(a)); propagar(k, a); pintar(); };
       t.querySelector('[data-quitar]').onclick = () => { st.archivos[k].splice(+t.dataset.i, 1); pintar(); }; });
     d.querySelectorAll('.tarjeta[data-k="historial"] [data-fecha]').forEach(x => { x.onclick = (e) => e.stopPropagation(); x.onchange = () => { st.archivos.historial[+x.closest('.tarjeta').dataset.i].fecha = x.value; pintar(); }; });
+    const rv = d.querySelector('#cgReserva'); if (rv) rv.onchange = () => localStorage.setItem('cedi.palReserva', rv.value);
     const c = d.querySelector('#cgCorte'); if (c) c.onchange = () => st.corte = c.value;
     const ca = d.querySelector('#cgCorteArt'); if (ca) ca.onchange = () => st.corteArt = ca.value;
     d.querySelector('#cgBorrar').onclick = async () => { if (!confirm('¿Borrar los datos procesados guardados en este navegador? Sus archivos originales no se tocan.')) return; await borrarTodo(); olvidarCache(); location.reload(); };
@@ -155,7 +158,7 @@ export function instalarCarga() {
     localStorage.setItem('cedi.estadosDisp', estados); localStorage.setItem('cedi.noVend', noVend);
     for (const [k, l] of Object.entries(st.archivos)) for (const a of l) recordarMapeo(k, encDe(a), a.conf);
     const lista = (s) => s.split(',').map(x => x.trim()).filter(Boolean), partes = (k) => (st.archivos[k] || []).map(a => ({ file: a.file, conf: k === 'salidas' ? { ...a.conf, sinRepetidas: a.conf.sinRepetidas !== false } : a.conf, ...(k === 'historial' ? { fecha: a.fecha } : {}) }));   // salidas: repetidas fuera, salvo que se desmarque
-    const L = layoutActual(), cfg = { bodega, estadosDisponibles: lista(estados), areasNoVendibles: lista(noVend).map(x => x.toLowerCase()), patron: L && L.formato ? L.formato.re_py : '.+' };
+    const L = layoutActual(), cfg = { bodega, estadosDisponibles: lista(estados), areasNoVendibles: lista(noVend).map(x => x.toLowerCase()), palabrasReserva: lista(localStorage.getItem('cedi.palReserva') ?? 'almacenamiento, reabasto, respaldo, reserva, altura').map(x => x.toLowerCase()), patron: L && L.formato ? L.formato.re_py : '.+' };
     const archivos = { inventario: partes('inventario'), maestro: partes('maestro'), articulos: partes('articulos'), historial: partes('historial'), salidas: partes('salidas'), corte: st.corte, corteArticulos: st.corteArt || st.corte };
     const prog = d.querySelector('#cgProg'); prog.hidden = false; d.querySelector('#cgProcesar').disabled = true;
     try {

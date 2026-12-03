@@ -693,6 +693,9 @@ async function vFuentes() {
     ${fila('Maestro: ubicaciones', N(cu.maestro_total))}${fila('Maestro: código con el formato de la bodega', N(cu.maestro_codigo_valido))}${fila('Maestro: excepciones de formato', N(cu.maestro_excepciones))}
     ${fila('WMS: ubicaciones con stock', N(cu.wms_con_stock))}${fila('WMS: código válido', N(cu.wms_codigo_valido))}${fila('WMS: excepciones (sin coordenadas)', N(cu.wms_excepciones))}
     ${fila('Definidas y sin stock (vacías)', N(cu.maestro_validas_sin_stock))}${fila('Con stock y no definidas en el maestro', N(cu.wms_no_en_maestro))}</div>
+    ${(m.calidad.slotting.zonasRecogida || []).length ? `<h3>Zona de recogida → zona del slotting</h3><div class="nota-mini">Reserva = zona de recogida con alguna de estas palabras: ${esc((m.calidad.slotting.palabrasReserva || []).join(', '))} (se cambian en Conectar fuentes → Ubicaciones).</div>
+    <div class="envoltura-tabla" style="max-height:220px"><table class="tabla compacta"><thead><tr><th>Zona de recogida del archivo</th><th>Queda como</th><th class="num">Ubicaciones</th></tr></thead><tbody>
+    ${m.calidad.slotting.zonasRecogida.map(x => `<tr><td>${esc(x.zona_rec)}</td><td><b>${esc(x.zona)}</b></td><td class="num">${N(x.ubicaciones)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <h3>Excepciones de formato con existencia (no se dibujan)</h3><div class="envoltura-tabla" style="max-height:220px"><table class="tabla"><thead><tr><th>Prefijo</th><th class="num">Ubicaciones</th><th class="num">Partidas</th><th class="num">Unidades</th></tr></thead><tbody>
     ${m.calidad.excepciones_por_prefijo.map(x => `<tr><td>${esc(x.prefijo)}</td><td class="num">${N(x.ubicaciones)}</td><td class="num">${N(x.partidas)}</td><td class="num">${N(x.unidades)}</td></tr>`).join('')}</tbody></table></div></div></div>`;
 }

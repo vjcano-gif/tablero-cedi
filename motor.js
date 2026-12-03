@@ -208,12 +208,15 @@ function categoria(estado, recogido, area, cfg) {
   if (cfg.areasNoVendibles.some(p => norm(area).includes(p))) return 'NOVEND';
   return 'DISP';
 }
-function zonaSlotting(zonaRec, area, cod) {
+export const PALABRAS_RESERVA = ['almacen', 'reabasto', 'respaldo', 'reserva', 'altura'];
+/** Zona para el slotting según la zona de recogida. reserva: palabras que marcan reserva (se revisan antes que "picking": una zona
+ * "Picking Alturas" que baja un montacargas es reserva). */
+function zonaSlotting(zonaRec, area, cod, reserva = PALABRAS_RESERVA) {
   const z = norm(zonaRec), a = norm(area), c = String(cod || '');
   if (z.includes('todo nivel')) return 'Picking a todo nivel';
   if (z.includes('modula') || a.includes('modula') || c.startsWith('MOD')) return 'Modula';
+  if (reserva.some(p => p && z.includes(norm(p)))) return 'Reserva';
   if (z.includes('picking') || z.includes('cluster') || z.includes('ptl') || a.includes('ptl') || z.includes('pick')) return 'Picking';
-  if (z.includes('almacen') || z.includes('reabasto') || z.includes('respaldo') || z.includes('reserva')) return 'Reserva';
   if (z.includes('aver') || a.includes('aver')) return 'Averías';
   return 'Otra / sin zona';
 }
@@ -398,11 +401,12 @@ export async function construir(archivos, cfg, avance = () => {}) {
   }
   const patron = new RegExp('^(?:' + String(cfg.patron || '.+').replace(/^\(\?i\)/, '') + ')$', 'i');   // el formato guardado trae la marca (?i) de Python
   const ub = [...U.values()].sort((a, b) => a.cod < b.cod ? -1 : a.cod > b.cod ? 1 : 0);
-  for (const u of ub) { u.zona = zonaSlotting(u.zona_rec, u.area, u.cod); u.estiba = estiba(u.ancho, u.largo, u.zona); u.valida = patron.test(u.cod); }
+  for (const u of ub) { u.zona = zonaSlotting(u.zona_rec, u.area, u.cod, cfg.palabrasReserva && cfg.palabrasReserva.length ? cfg.palabrasReserva : PALABRAS_RESERVA); u.estiba = estiba(u.ancho, u.largo, u.zona); u.valida = patron.test(u.cod); }
   const fc = ub.map(u => u.f_conteo).filter(Boolean), porAnio = {}; for (const f of fc) porAnio[f.slice(0, 4)] = (porAnio[f.slice(0, 4)] || 0) + 1;
   calidad.conteo = { con_fecha: fc.length, sin_fecha: ub.length - fc.length, ultima_fecha: fc.length ? fc.sort().at(-1) : null, por_anio: porAnio, nota: 'Fecha de conteo del maestro de ubicaciones.' };
   const cuenta = (k) => { const o = {}; for (const u of ub) o[u[k]] = (o[u[k]] || 0) + 1; return o; };
-  calidad.slotting = { zonas: cuenta('zona'), estibas: cuenta('estiba'), regla_zona: 'Zona de recogida del maestro: picking / PTL / cluster = Picking; "todo nivel" = Picking a todo nivel; almacenamiento, reabasto, respaldo o reserva = Reserva; Modula aparte.', regla_estiba: 'Ancho × largo (cm) del maestro.' };
+  const zr = new Map(); for (const u of ub) { const k = (u.zona_rec || '(sin zona de recogida)') + '|' + u.zona; zr.set(k, (zr.get(k) || 0) + 1); }
+  calidad.slotting = { zonasRecogida: [...zr].map(([k, n]) => { const [zona_rec, zona] = k.split('|'); return { zona_rec, zona, ubicaciones: n }; }).sort((a, b) => b.ubicaciones - a.ubicaciones), palabrasReserva: cfg.palabrasReserva && cfg.palabrasReserva.length ? cfg.palabrasReserva : PALABRAS_RESERVA, zonas: cuenta('zona'), estibas: cuenta('estiba'), regla_zona: 'Zona de recogida del maestro: picking / PTL / cluster = Picking; "todo nivel" = Picking a todo nivel; almacenamiento, reabasto, respaldo o reserva = Reserva; Modula aparte.', regla_estiba: 'Ancho × largo (cm) del maestro.' };
   const cs = ub.filter(u => u.con_stock), em = ub.filter(u => u.en_maestro);
   calidad.ubicaciones = { maestro_total: em.length, maestro_codigo_valido: em.filter(u => u.valida).length, maestro_excepciones: em.filter(u => !u.valida).length,
     wms_con_stock: cs.length, wms_codigo_valido: cs.filter(u => u.valida).length, wms_excepciones: cs.filter(u => !u.valida).length,
