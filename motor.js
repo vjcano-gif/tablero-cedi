@@ -168,10 +168,18 @@ const diasEntre = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
 const sumarDias = (f, d) => new Date(Date.parse(f) + d * 864e5).toISOString().slice(0, 10);
 
 /** Lee un archivo con su mapeo: fn({ campo: valor crudo }) por fila que pasa los filtros { col, valores[] }. Sin fn, devuelve el arreglo. */
-async function leer(file, conf, alAvance, fn) {
+/** Huella de 53 bits de una fila completa (para quitar filas repetidas idénticas sin guardar el texto). */
+function huellaFila(c) { const t = c.join('␟'); let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < t.length; i++) { const k = t.charCodeAt(i); h1 = Math.imul(h1 ^ k, 2654435761); h2 = Math.imul(h2 ^ k, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0); }
+/** conf.sinRepetidas: una fila idéntica en todas sus columnas a otra ya leída del mismo archivo se descarta (info.repetidas cuenta cuántas). */
+async function leer(file, conf, alAvance, fn, info = {}) {
   const out = [], m = conf.mapeo, campos = Object.keys(m).filter(k => m[k] != null && m[k] !== ''), filtros = (conf.filtros || []).filter(f => f.col != null && f.col !== '' && f.valores && f.valores.length);
   const fs = filtros.map(f => ({ col: +f.col, val: new Set(f.valores.map(norm)) })), dar = fn || (o => out.push(o));
+  const vistas = conf.sinRepetidas ? new Set() : null; info.repetidas = 0;
   await filasDe(file, conf.filaEnc || 0, (c) => {
+    if (vistas) { const h = huellaFila(c); if (vistas.has(h)) { info.repetidas++; return; } vistas.add(h); }
     for (const f of fs) if (!f.val.has(norm(c[f.col]))) return;
     const o = {}; for (const k of campos) o[k] = c[+m[k]]; dar(o);
   }, alAvance);
@@ -320,17 +328,17 @@ export async function construir(archivos, cfg, avance = () => {}) {
     for (const [k, s] of archivos.salidas.entries()) {
       const msg = `Leyendo salidas ${k + 1} de ${archivos.salidas.length}: ${s.file.name}…`; avance(msg, 0);
       // se agrupa mientras se lee (archivos de varios GB): la fecha queda cruda y se interpreta al final, con todos sus valores distintos
-      const crudo = new Map(), lineasCrudo = new Map(); let filas = 0;
+      const crudo = new Map(), lineasCrudo = new Map(), info = {}; let filas = 0;
       const clave = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').trim().split(/[ T]/)[0];
       await leer(s.file, s.conf, p => avance(msg, p), (r) => { filas++; const sku = txt(r.sku), q = num(r.qty), f = clave(r.fecha); if (!f) return;
         lineasCrudo.set(f, (lineasCrudo.get(f) || 0) + 1); if (!sku || !(q > 0)) return;
-        const k = sku + '|' + f, o = crudo.get(k); if (o) { o.qty += q; o.lineas++; } else crudo.set(k, { sku, f, qty: q, lineas: 1 }); });
+        const k = sku + '|' + f, o = crudo.get(k); if (o) { o.qty += q; o.lineas++; } else crudo.set(k, { sku, f, qty: q, lineas: 1 }); }, info);
       const orden = ordenFechas([...lineasCrudo.keys()]), aFecha = new Map([...lineasCrudo.keys()].map(f => [f, fecha(/^\d+(\.\d+)?$/.test(f) ? +f : f, orden)]));
       const ag = new Map(), lineasDia = new Map(); let malas = 0;
       for (const [f, n] of lineasCrudo) { const d = aFecha.get(f); if (d) lineasDia.set(d, (lineasDia.get(d) || 0) + n); else malas += n; }
       for (const o of crudo.values()) { const d = aFecha.get(o.f); if (!d) continue; const k = o.sku + '|' + d, x = ag.get(k);
         if (x) { x.qty += o.qty; x.lineas += o.lineas; } else ag.set(k, { sku: o.sku, fecha: d, qty: o.qty, lineas: o.lineas }); }
-      porArchivo.push({ archivo: s.file.name, ag, lineasDia, filas, malas });
+      porArchivo.push({ archivo: s.file.name, ag, lineasDia, filas, malas, repetidas: info.repetidas });
     }
     const duenio = new Map(); for (const [i, a] of porArchivo.entries()) for (const [f, n] of a.lineasDia) { const d = duenio.get(f); if (!d || n > d.n) duenio.set(f, { i, n }); }
     const salidas = []; for (const [i, a] of porArchivo.entries()) for (const o of a.ag.values()) if (duenio.get(o.fecha).i === i) salidas.push(o);
@@ -351,7 +359,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
         regla_demanda: 'Demanda = cantidades positivas de los archivos de salidas (ventas y traslados) que pasan los filtros de cada archivo.',
         clave_deduplicacion: 'Cada fecha se toma de un solo archivo: el que trae más líneas de ese día.', motivos: [], solape: { dias_en_mas_de_un_archivo: 0, lineas_descartadas_por_solape: 0, pares: [] },
         evidencia_historica: null, unidad: 'La del archivo de salidas.',
-        archivos: porArchivo.map(a => ({ archivo: a.archivo, filas: a.filas, fechas_invalidas: a.malas, dias_usados: [...a.lineasDia.keys()].filter(f => duenio.get(f).i === porArchivo.indexOf(a)).length })),
+        archivos: porArchivo.map(a => ({ archivo: a.archivo, filas: a.filas, duplicadas_exactas: a.repetidas, fechas_invalidas: a.malas, dias_usados: [...a.lineasDia.keys()].filter(f => duenio.get(f).i === porArchivo.indexOf(a)).length })),
         traslados: { archivos: [], lineas_ventana: 0, posteriores_al_corte: 0, desde: null, hasta: null, unidades_90d: 0, ventas_90d: 0 },
         v90_total_universo_con_stock: [...G.keys()].reduce((t, s) => t + (L[s] ? L[s].v90 : 0), 0) };
     }

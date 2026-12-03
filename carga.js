@@ -50,7 +50,8 @@ export function instalarCarga() {
     const V = vista(a.muestra, a.conf.filaEnc), enc = V.encabezado, F = faltan(k, a);
     const op = (sel) => `<option value="">—</option>` + enc.map((c, j) => `<option value="${j}" ${String(sel) === String(j) ? 'selected' : ''}>${esc(c)}</option>`).join('');
     const ej = (j) => j === '' || j == null ? '' : V.filas.map(f => f[j]).filter(v => v != null && v !== '').slice(0, 2).map(v => esc(v instanceof Date ? v.toISOString().slice(0, 10) : v)).join(' · ');
-    const filtros = k === 'salidas' ? `<div class="nota-mini" style="margin-top:6px">Filtros (opcional): solo las filas cuyo valor en la columna esté en la lista (separados por coma). Ej.: Unidad de negocio = MI_BODEGA · Motivo = VENTA, TRASLADO.</div>
+    const filtros = k === 'salidas' ? `<div class="nota-mini" style="margin-top:6px">Filtros (opcional): solo las filas cuyo valor en la columna esté en la lista (separados por coma). Ej.: Unidad de negocio = MI_BODEGA · Motivo = VENTA, TRASLADO · Estado = 70 (enviado). En un archivo de estado de pedidos, use la fecha y la cantidad <b>enviadas</b> y filtre por el estado de enviado.</div>
+      <label class="nota-mini"><input type="checkbox" data-sinrep ${a.conf.sinRepetidas !== false ? 'checked' : ''}> Quitar filas repetidas idénticas (algunas exportaciones repiten la misma línea; si no se quitan, la demanda se duplica)</label>
       ${[0, 1].map(n => { const f = (a.conf.filtros || [])[n] || {}; return `<div class="rejilla-form"><label>Columna<select data-filtro-col="${n}">${op(f.col)}</select></label><label>Valores<input data-filtro-val="${n}" value="${esc((f.valores || []).join(', '))}"></label></div>`; }).join('')}` : '';
     return `<details class="tarjeta" data-k="${k}" data-i="${i}" style="margin:6px 0" ${i === 0 || F.length ? 'open' : ''}>
       <summary><b>${esc(a.file.webkitRelativePath || a.file.name)}</b> <span class="nota-mini">${(a.file.size / 1e6).toFixed(1)} MB</span>${k === 'historial' ? ` · día <input type="date" data-fecha value="${a.fecha || ''}">` : ''}
@@ -132,6 +133,7 @@ export function instalarCarga() {
       t.querySelectorAll('[data-campo]').forEach(s => s.onchange = () => { a.conf.mapeo[s.dataset.campo] = s.value === '' ? null : +s.value; propagar(k, a); pintar(); });
       t.querySelectorAll('[data-filtro-col],[data-filtro-val]').forEach(x => x.onchange = () => {
         a.conf.filtros = [0, 1].map(n => ({ col: t.querySelector(`[data-filtro-col="${n}"]`).value, valores: t.querySelector(`[data-filtro-val="${n}"]`).value.split(',').map(v => v.trim()).filter(Boolean) })); propagar(k, a); });
+      const sr = t.querySelector('[data-sinrep]'); if (sr) sr.onchange = () => { a.conf.sinRepetidas = sr.checked; propagar(k, a); };
       t.querySelector('[data-enc]').onchange = (e) => { a.conf.filaEnc = Math.max(0, +e.target.value || 0) - 1; a.conf.mapeo = adivinarMapeo(k, encDe(a)); propagar(k, a); pintar(); };
       t.querySelector('[data-quitar]').onclick = () => { st.archivos[k].splice(+t.dataset.i, 1); pintar(); }; });
     d.querySelectorAll('.tarjeta[data-k="historial"] [data-fecha]').forEach(x => { x.onclick = (e) => e.stopPropagation(); x.onchange = () => { st.archivos.historial[+x.closest('.tarjeta').dataset.i].fecha = x.value; pintar(); }; });
@@ -145,7 +147,7 @@ export function instalarCarga() {
     const bodega = bodegaActual(), estados = d.querySelector('#cgEstados').value, noVend = d.querySelector('#cgNoVend').value;
     localStorage.setItem('cedi.estadosDisp', estados); localStorage.setItem('cedi.noVend', noVend);
     for (const [k, l] of Object.entries(st.archivos)) for (const a of l) recordarMapeo(k, encDe(a), a.conf);
-    const lista = (s) => s.split(',').map(x => x.trim()).filter(Boolean), partes = (k) => (st.archivos[k] || []).map(a => ({ file: a.file, conf: a.conf, ...(k === 'historial' ? { fecha: a.fecha } : {}) }));
+    const lista = (s) => s.split(',').map(x => x.trim()).filter(Boolean), partes = (k) => (st.archivos[k] || []).map(a => ({ file: a.file, conf: k === 'salidas' ? { ...a.conf, sinRepetidas: a.conf.sinRepetidas !== false } : a.conf, ...(k === 'historial' ? { fecha: a.fecha } : {}) }));   // salidas: repetidas fuera, salvo que se desmarque
     const L = layoutActual(), cfg = { bodega, estadosDisponibles: lista(estados), areasNoVendibles: lista(noVend).map(x => x.toLowerCase()), patron: L && L.formato ? L.formato.re_py : '.+' };
     const archivos = { inventario: partes('inventario'), maestro: partes('maestro'), articulos: partes('articulos'), historial: partes('historial'), salidas: partes('salidas'), corte: st.corte, corteArticulos: st.corteArt || st.corte };
     const prog = d.querySelector('#cgProg'); prog.hidden = false; d.querySelector('#cgProcesar').disabled = true;
