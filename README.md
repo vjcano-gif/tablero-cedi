@@ -44,6 +44,7 @@ En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una
 - **Gemelo 3D:**
   - Detecta el formato del código de ubicación y arma las áreas automáticamente.
   - Una guía paso a paso lo acompaña a armar el layout: formato, muelles y destello, medidas, ubicación de las áreas y ajustes finos.
+  - Los puntos de salida (destellos y empaque) se marcan con un clic en el mapa, y para cada área se elige hacia dónde fluye; las medallas oro, plata y bronce se miden hacia ese punto.
   - La distribución se ajusta en "Distribución física" y se guarda por bodega.
   - Incluye recorrido a pie y calificación oro / plata / bronce de las ubicaciones.
 - **DDMRP:**

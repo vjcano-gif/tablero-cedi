@@ -385,13 +385,13 @@ export function zonaDestello(it, destellos) {
  * y el recorrido de cada viaje crece con la distancia de sus visitas a su destello (en ángulo recto, más la subida al mezanine).
  * Compara hoy contra el estado tras las tareas que mueven caras de picking. ondas: /api/ondas.
  * shortcut: sin capacidad del carro no se arman viajes; se compara la distancia media por visita, que es la parte del recorrido que cambia el slotting. */
-export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}) {
+export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}, flujo = {}) {
   const P = { ...P_SLOT, ...S.P, ...Pin };
   if (!destellos || !destellos.length) return { sinDestello: true };
   const cen = new Map();   // centro de cada área, con las ubicaciones calificadas
   for (let u = 0; u < E.ubic.cod.length; u++) { const c = calDe(u); if (!c || c.x == null) continue; let s = cen.get(c.area); if (!s) cen.set(c.area, s = [0, 0, 0]); s[0] += c.x; s[1] += c.z; s[2]++; }
   const zonas = destellos.map(z => { const ps = (z.areas || []).map(a => cen.get(String(a))).filter(Boolean);
-    return { ...z, punto: ps.length ? [ps.reduce((t, p) => t + p[0] / p[2], 0) / ps.length, ps.reduce((t, p) => t + p[1] / p[2], 0) / ps.length] : null,
+    return { ...z, punto: Array.isArray(z.punto) && z.punto.length === 2 ? z.punto : ps.length ? [ps.reduce((t, p) => t + p[0] / p[2], 0) / ps.length, ps.reduce((t, p) => t + p[1] / p[2], 0) / ps.length] : null,
       faltan: (z.areas || []).filter(a => !cen.has(String(a))), dHoy: 0, dDesp: 0, visitas: 0, arts: 0 }; });
   // ubicación principal de cada artículo, hoy y después de las tareas (la cara con más unidades; sin cara, la reserva)
   const caras = new Map();
@@ -407,10 +407,12 @@ export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}) {
   const principal = (a, m) => { if (m && m.size) { let b = null, bq = -1; for (const [u, q] of m) if (q > bq) { bq = q; b = u; } return b; } return a.qPick === 0 ? a.resU : null; };
   const idxSku = new Map(E.items.map((it, i) => [it.sku, i]));
   let sinZona = 0, sinPlano = 0, vis = 0, dVisHoy = 0, dVisDesp = 0, ergoHoy = 0, ergoDesp = 0, resHoy = 0, resDesp = 0;
+  const u0Area = (a) => { const u = hoyCara(a); const c = u != null && calDe(u); return c ? c.area : null; };
   const hoyCara = (a) => principal(a, a.caras.length ? new Map(a.caras.map(c => [c.u, c.q])) : null);
   ondas.sku.forEach((sku, s) => {
     const i = idxSku.get(sku); if (i == null) return; const a = S.art[i], dias = ondas.dias[s];
-    const z = zonaDestello(E.items[i], destellos), u0 = hoyCara(a), u1 = principal(a, caras.get(i)), c0 = u0 != null && calDe(u0), c1 = u1 != null && calDe(u1);
+    const fA = u0Area(a), zf = fA && flujo[fA] && flujo[fA] !== 'auto' && flujo[fA] !== 'muelles' ? destellos.findIndex(x => x.nombre === flujo[fA]) : -1;   // el flujo elegido para el área manda sobre las palabras
+    const z = zf >= 0 ? zf : zonaDestello(E.items[i], destellos), u0 = hoyCara(a), u1 = principal(a, caras.get(i)), c0 = u0 != null && calDe(u0), c1 = u1 != null && calDe(u1);
     if (z < 0 || !zonas[z].punto) { sinZona += dias.length; return; }
     if (!c0 || !c1 || c0.x == null || c1.x == null) { sinPlano += dias.length; return; }
     const Z = zonas[z], aZ = (c) => Math.abs(c.x - Z.punto[0]) + Math.abs(c.z - Z.punto[1]) + c.sube, d0 = aZ(c0) * dias.length, d1 = aZ(c1) * dias.length;   // al destello del artículo, no al del área

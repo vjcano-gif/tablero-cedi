@@ -150,6 +150,10 @@
     <h3>Zonas de destelle y empaque (picking por ondas)</h3>
     <p class="nota-mini">Una línea por zona: <code>Nombre: áreas entre las que queda: palabras</code>. Un artículo va a la primera zona cuya palabra esté en su sublínea o al inicio de su descripción; el resto va a la zona sin palabras. Ej.: <code>Voluminosos: 12, 14: Colchón, Nevera</code> y <code>General: 10, 11</code>. Vacío = sin destelle (no se calculan rutas por onda).</p>
     <textarea id="dDestellos" rows="3" style="width:100%;font-family:monospace"></textarea>
+    <div id="dPuntos"></div>
+    <h3>Hacia dónde fluye cada área</h3>
+    <p class="nota-mini">Elija para cada área a dónde sale lo que se recoge en ella. “Automático”: al destello de lo que más se pide en el área (o a los muelles si no hay destellos). Las medallas oro, plata y bronce se miden hacia ese punto.</p>
+    <table class="tabla compacta" id="dFlujo"></table>
     </div>
     <div class="paso-g" data-t="Medidas de los racks" data-guia="Mida un módulo típico de su bodega: fondo del rack, pasillo libre, frente de un módulo de 2 y de 3 posiciones y alto por nivel. Con eso el gemelo dibuja cada área a escala.">
     <h3>Medidas</h3>

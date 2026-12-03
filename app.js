@@ -512,7 +512,7 @@ async function vSlotting() {
     <td class="num">${cobH(g.cobMed)}</td><td class="num">${g.bajo ? `<b style="color:#c92a2a">${N(g.bajo)}</b>` : '0'}${g.crit ? ` <span class="nota-mini">(${N(g.crit)} &lt; 1 d)</span>` : ''}</td><td class="num">${N(g.resurt, nf1)}</td><td class="num">${N(g.tareas)}</td></tr>`;
   if (E.ondas === undefined) { E.ondas = await fetch('/api/ondas').then(r => r.json()).catch(() => null); if (E.vista !== 'slotting') return; }
   const sobra = P.capResurt > 0 ? c.resurt - P.capResurt : null, Ah = ahorroSlotting(E, S, Q, P), km = (m) => N(m / 1000, nf1) + ' km';
-  const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(E, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P) : null;
+  const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(E, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P, E.mapa.st.layout.flujo || {}) : null;
   v.innerHTML = `
   ${tarjetaPolitica(S)}
   ${tarjetaCapacidad(capacidadSlotting(E, S, Q, P))}

@@ -47,15 +47,22 @@ export function calificar(modelo, muelles, locs, zonaDe, Pin = {}, destino = nul
   }
   const cen = new Map();   // centro de cada área (para ubicar los destellos)
   for (const e of pre) { let c = cen.get(e.p.area); if (!c) cen.set(e.p.area, c = [0, 0, 0]); c[0] += e.wx; c[1] += e.wz; c[2]++; }
-  const puntos = ((destino && destino.destellos) || []).map(z => { const ps = (z.areas || []).map(a => cen.get(String(a))).filter(Boolean);
+  const puntos = ((destino && destino.destellos) || []).map(z => { if (Array.isArray(z.punto) && z.punto.length === 2) return z.punto;   // punto marcado en el mapa
+    const ps = (z.areas || []).map(a => cen.get(String(a))).filter(Boolean);
     return ps.length ? [ps.reduce((t, c) => t + c[0] / c[2], 0) / ps.length, ps.reduce((t, c) => t + c[1] / c[2], 0) / ps.length] : null; });
   const defecto = ((destino && destino.destellos) || []).findIndex((z, i) => puntos[i] && !(z.palabras || []).length);
-  const puntoDe = (area) => { if (!puntos.some(Boolean)) return null; const k = destino.zonaArea && destino.zonaArea.get(area);
+  // flujo por área elegido por el usuario: un destello por nombre o 'muelles'; sin elegir (o 'auto'), el destello de lo que más se pide en el área
+  const flujo = (destino && destino.flujo) || {}, nombres = ((destino && destino.destellos) || []).map(z => z.nombre);
+  const puntoDe = (area) => { const f = flujo[area];
+    if (f === 'muelles') return null;
+    if (f && f !== 'auto') { const k = nombres.indexOf(f); if (k >= 0 && puntos[k]) return puntos[k]; }
+    if (!puntos.some(Boolean)) return null; const k = destino.zonaArea && destino.zonaArea.get(area);
     return (k != null && puntos[k]) || puntos[defecto] || puntos.find(Boolean); };
   const usaDestello = puntos.some(Boolean);
   if (!usaDestello && (!muelles || !muelles.puertas.length)) return { res, cortes: new Map(), P, origen: null };
   for (const { u, p, zona, pick, b, org, elevada, manual, wx, wz } of pre) {
     const pd = usaDestello && puntoDe(p.area);
+    if (!pd && (!muelles || !muelles.puertas.length)) continue;   // el área fluye a muelles pero no hay muelles definidos: sin calificar
     const aSalida = (x, z) => pd ? Math.abs(pd[0] - x) + Math.abs(pd[1] - z)   // recorrido en ángulo recto por pasillos
       : Math.min(...muelles.puertas.map(q => Math.abs(q.mundo[0] - x) + Math.abs(q.mundo[1] - z)));
     const d = elevada && esc && esc.area === p.area ? Math.abs(wx - esc.arriba[0]) + Math.abs(wz - esc.arriba[1]) + esc.run + org.y * P.penalMezanine + aSalida(...esc.abajo)   // mezanine: hasta la escalera, bajar y a la salida
@@ -70,5 +77,5 @@ export function calificar(modelo, muelles, locs, zonaDe, Pin = {}, destino = nul
     const c = cortes.get(r.area); r.cerca = r.d <= c[0] ? 3 : r.d <= c[1] ? 2 : 1;
     r.clase = (r.manual ? MATRIZ_MANUAL : MATRIZ)[r.cerca][r.ergo];
   }
-  return { res, cortes, P, origen: usaDestello ? 'destello' : 'muelles' };
+  return { res, cortes, P, origen: usaDestello ? 'destello' : 'muelles', puntos: puntos.map((pt, i) => pt && { nombre: nombres[i], x: pt[0], z: pt[1], marcado: !!(destino.destellos[i].punto) }).filter(Boolean) };
 }

@@ -111,7 +111,7 @@ export function crearMapa(E, U) {
   }
   // Picking por ondas: cada área se mide hacia el destello de lo que más se pide en ella (líneas de 90 d de los artículos que guarda)
   function destinoCal() {
-    const ds = st.layout.destellos; if (!ds || !ds.length) return null;
+    const ds = st.layout.destellos; if (!ds || !ds.length) return st.layout.flujo ? { destellos: [], zonaArea: new Map(), flujo: st.layout.flujo } : null;
     const peso = new Map(), zonaIt = new Map();
     if (E.slot) for (const l of st.locs) { const r = E.slot.ub[l.u]; if (!r || !r.qi) continue;
       for (const i of r.qi.keys()) { const w = E.items[i].l90 || 0; if (!w) continue;
@@ -119,7 +119,7 @@ export function crearMapa(E, U) {
         let m = peso.get(l.p.area); if (!m) peso.set(l.p.area, m = new Map()); m.set(z, (m.get(z) || 0) + w); } }
     const zonaArea = new Map();
     for (const [a, m] of peso) { let b = -1, bw = -1; for (const [z, w] of m) if (w > bw) { bw = w; b = z; } zonaArea.set(a, b); }
-    return { destellos: ds, zonaArea };
+    return { destellos: ds, zonaArea, flujo: st.layout.flujo || {} };
   }
   let listo = null;   // el plano y las medallas se pueden pedir antes de abrir el mapa (pestaña Slotting)
   function asegurarModelo() { return listo || (listo = (async () => { await cargarLayout(); prepararDatos(); construir(); return st.cal; })()); }
@@ -129,6 +129,24 @@ export function crearMapa(E, U) {
     for (const c of E.ubic.cod) { if (parseUbic(c, f)) ok++; else if (malos.length < 6) malos.push(c); }
     return { f, ok, total: E.ubic.cod.length, malos };
   }
+  // Destellos del texto con su punto (marcado o entre áreas) y la tabla de flujo por área
+  function pintarSalidas() {
+    const ds = leerDestellos($('#dDestellos').value), previos = new Map((st.layout.destellos || []).map(z => [z.nombre, z.punto])), fl = st.layout.flujo || {};
+    const punto = (n) => n in st.puntosPend ? st.puntosPend[n] : previos.get(n);
+    $('#dPuntos').innerHTML = ds.length ? `<table class="tabla compacta"><thead><tr><th>Destello</th><th>Punto de salida</th><th></th></tr></thead><tbody>${ds.map(z => { const p = punto(z.nombre);
+      return `<tr><td><b>${esc(z.nombre)}</b></td><td>${p ? `marcado en el mapa (x ${N(p[0], U.nf1)} · z ${N(p[1], U.nf1)})` : `entre las áreas ${esc(z.areas.join(', '))}`}</td>
+        <td><button type="button" data-marcar="${esc(z.nombre)}">Marcar en el mapa</button>${p ? ` <button type="button" data-quitarp="${esc(z.nombre)}">Usar las áreas</button>` : ''}</td></tr>`; }).join('')}</tbody></table>` : '';
+    const opciones = (a) => { const v = (st.flujoPend && a in st.flujoPend) ? st.flujoPend[a] : fl[a] || 'auto';
+      return [['auto', 'Automático'], ...ds.map(z => [z.nombre, 'Destello: ' + z.nombre]), ['muelles', 'Muelles' + (st.muelles ? ' (área ' + st.muelles.area + ')' : ' (sin definir)')]].map(([k, t]) => `<option value="${esc(k)}" ${v === k ? 'selected' : ''}>${esc(t)}</option>`).join(''); };
+    const areas = [...st.modelo.areas.keys()].sort((a, b) => String(a).localeCompare(String(b)));
+    $('#dFlujo').innerHTML = `<thead><tr><th>Área</th><th>Fluye hacia</th></tr></thead><tbody>${areas.map(a => `<tr><td>${esc(a)}</td><td><select data-area="${esc(a)}">${opciones(a)}</select></td></tr>`).join('')}</tbody>`;
+    $('#dFlujo').querySelectorAll('select[data-area]').forEach(x => x.onchange = () => { (st.flujoPend ||= {})[x.dataset.area] = x.value; });
+    $('#dPuntos').querySelectorAll('[data-marcar]').forEach(b => b.onclick = () => {
+      st.marcando = b.dataset.marcar; $('#dlgDistrib').close('marcar');
+      $('#mSobre').textContent = `Haga clic en el piso donde queda el destello “${st.marcando}” (Esc cancela)`; });
+    $('#dPuntos').querySelectorAll('[data-quitarp]').forEach(b => b.onclick = () => { st.puntosPend[b.dataset.quitarp] = null; pintarSalidas(); });
+  }
+  function terminarMarca() { st.marcando = null; $('#mSobre').textContent = ''; $('#dlgDistrib').showModal(); pintarSalidas(); }
   // Zonas de destelle: texto "Nombre: 36, 31: Llanta, Casco" ⇄ [{ nombre, areas, palabras }]
   const destellosTexto = (ds) => (ds || []).map(z => [z.nombre, (z.areas || []).join(', '), (z.palabras || []).join(', ')].join(': ').replace(/: $/, '')).join('\n');
   const leerDestellos = (t) => t.split('\n').map(l => l.split(':').map(x => x.trim())).filter(p => p[0] && p[1])
@@ -195,7 +213,7 @@ export function crearMapa(E, U) {
     $('#mPresenta').onchange = e => presentar(e.target.checked);
     $('#mCaminar').onclick = () => { if (st.caminata?.activo || !st.modelo) return;
       if (st.colocar) st.empezarCaminata(null); else avisoColocar(true); };
-    window.addEventListener('keydown', e => { if (e.key === 'Escape' && st.colocar) avisoColocar(false); });
+    window.addEventListener('keydown', e => { if (e.key === 'Escape' && st.colocar) avisoColocar(false); if (e.key === 'Escape' && st.marcando) terminarMarca(); });
     modoArrastre(localStorage.getItem('cedi.arrastre') === 'mover');
     controls.addEventListener('change', render);
     // vista automática por distancia: lejos = módulos, cerca = ubicaciones (solo se repinta si cambia el modo)
@@ -376,7 +394,18 @@ export function crearMapa(E, U) {
       { const nx = Math.max(1, Math.round(sz.x / 10)), nz = Math.max(1, Math.round(sz.z / 12)), lam = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.07, 0.3), new THREE.MeshBasicMaterial({ color: '#fffbe6', fog: false }), nx * nz), ML = new THREE.Matrix4();   // lámparas colgadas de la cubierta
         for (let i = 0, k = 0; i < nx; i++) for (let j = 0; j < nz; j++) { ML.makeTranslation(c.x - sz.x / 2 + (i + 0.5) * sz.x / nx, H - 1.1, c.z - sz.z / 2 + (j + 0.5) * sz.z / nz); lam.setMatrixAt(k++, ML); } ed.add(lam); }
       st.edificio = ed; scene.add(ed); }
-    llenarFiltros(); pintar();
+    dibujarDestellos(); llenarFiltros(); pintar();
+  }
+  // Destellos y empaque: un poste morado con su nombre en el punto de salida (marcado en el mapa o entre sus áreas)
+  function dibujarDestellos() {
+    if (st.gDest) { scene.remove(st.gDest); liberar(st.gDest); }
+    const g = new THREE.Group();
+    for (const p of (st.cal && st.cal.puntos) || []) {
+      const poste = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 4, 20), new THREE.MeshLambertMaterial({ color: '#7048e8' })); poste.position.set(p.x, 2, p.z); g.add(poste);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 0.05, 32), new THREE.MeshBasicMaterial({ color: '#b197fc', transparent: true, opacity: 0.55 })); base.position.set(p.x, 0.03, p.z); g.add(base);
+      const t = etiqueta('DESTELLO · ' + p.nombre, 2.4, '#ffffff', '#7048e8'); t.position.set(p.x, 6, p.z); g.add(t);
+    }
+    st.gDest = g; scene.add(g);
   }
 
   // ---------------------------------------------------------------- color
@@ -714,6 +743,10 @@ export function crearMapa(E, U) {
     if (st.caminata?.activo && !e.caminata) return;   // en el recorrido se selecciona con la mira (centro de la pantalla)
     const r = renderer.domElement.getBoundingClientRect(), p = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     const rc = new THREE.Raycaster(); rc.setFromCamera(p, camera);
+    if (st.marcando) {   // punto de un destello: donde caiga el clic sobre el piso
+      const piso = new THREE.Vector3(); if (!rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), piso)) return;
+      st.puntosPend[st.marcando] = [Math.round(piso.x * 10) / 10, Math.round(piso.z * 10) / 10]; terminarMarca(); return;
+    }
     if (st.colocar) {   // punto de partida del operario: la placa del mezanine si el clic cae en ella; si no, el piso
       const hp = rc.intersectObjects(st.placas || [], false)[0], piso = new THREE.Vector3();
       if (hp) return st.empezarCaminata({ x: hp.point.x, z: hp.point.z, arriba: true });
@@ -1109,7 +1142,7 @@ export function crearMapa(E, U) {
       $('#dBodega').textContent = st.bodega || '';
       $('#dMascara').value = formatoActual().mascara; $('#dModulas').checked = st.layout.modulas !== false;
       const mu = st.muelles; $('#dMuelleArea').value = mu ? mu.area : ''; $('#dMuelleN').value = mu ? mu.puertas.length : '';
-      $('#dDestellos').value = destellosTexto(st.layout.destellos);
+      $('#dDestellos').value = destellosTexto(st.layout.destellos); st.puntosPend = {}; st.flujoPend = {}; pintarSalidas(); $('#dDestellos').oninput = pintarSalidas;
       probarFormato();
       for (const [id, k] of Object.entries(campos)) $('#' + id).value = st.layout[k]; $('#dModo').value = st.layout.alturaModo; $('#dFuente').value = st.layout.anchoFuente;
       $('#dAreas').innerHTML = '<thead><tr><th>Área</th><th>X (m)</th><th>Y (m)</th><th>Z (m)</th><th>Giro (°)</th><th>Escala</th><th title="Invierte el sentido de los módulos (01 queda al otro extremo)">Espejo módulos</th><th title="Pasa la pared y el rack 00 al otro lado">Espejo racks</th><th>Estado</th></tr></thead><tbody>' +
@@ -1158,7 +1191,11 @@ export function crearMapa(E, U) {
       if (!ma) st.layout.muelles = false;
       else if (!mu || mu.area !== ma || (mn > 0 && mn !== mu.puertas.length))
         st.layout.muelles = { ...(typeof st.layout.muelles === 'object' ? st.layout.muelles : st.layout.usarPlano ? {} : { primero: 1, invertir: false, camiones: [] }), area: ma, ...(mn > 0 ? { n: mn } : {}) };
-      const ds = leerDestellos($('#dDestellos').value); if (ds.length) st.layout.destellos = ds; else delete st.layout.destellos;
+      const previos = new Map((st.layout.destellos || []).map(z => [z.nombre, z.punto])), ds = leerDestellos($('#dDestellos').value);
+      for (const z of ds) { const p = z.nombre in st.puntosPend ? st.puntosPend[z.nombre] : previos.get(z.nombre); if (p) z.punto = p; }   // punto marcado en el mapa (null = quitado)
+      if (ds.length) st.layout.destellos = ds; else delete st.layout.destellos;
+      const fl = {}; $('#dFlujo').querySelectorAll('select[data-area]').forEach(x => { if (x.value !== 'auto') fl[x.dataset.area] = x.value; });
+      if (Object.keys(fl).length) st.layout.flujo = fl; else delete st.layout.flujo;
       if (JSON.stringify([r ? r.f.mascara : formatoActual().mascara, st.layout.modulas !== false, st.layout.usarPlano]) !== antes) {
         await guardarLayout(); location.reload(); return; }   // otro formato cambia qué ubicaciones existen: se recarga todo el mapa
       for (const [id, k] of Object.entries(campos)) { const v = +$('#' + id).value; if (v > 0) st.layout[k] = v; }
