@@ -1,0 +1,384 @@
+import { parseUbic, areaModulas, formatoActual } from './geometria.js';
+// Slotting: cálculo puro (sin DOM) para poder probarlo con Node.
+// Teoría aplicada: ABC por frecuencia de picking (líneas de pedido, no unidades), zona dorada para los A,
+// liberar la zona dorada de C y sin venta, peso abajo, cara de picking dimensionada en días, consolidación,
+// uniproducto para los A y ajuste del contenedor al volumen (cubo).
+
+export const P_SLOT = { abcA: 80, abcB: 95, alturaDorada: 1.2, pesoPesado: 15, diasCaraMin: 3, diasCaraMax: 60, maxUbicPicking: 3, llenadoMin: 15,
+  aprovecha: 60,    // % del volumen de la ubicación que de verdad se puede llenar (empaque, holguras)
+  capResurt: 0,     // resurtidos de picking que la operación alcanza a hacer por día (0 = sin definir)
+  velPick: 1,       // m/s caminando con el equipo de picking (supuesto, ajustable)
+  lineasViaje: 1,   // líneas que se recogen en un mismo viaje (1 = cada línea es un viaje: el ahorro máximo)
+  minResurt: 10 };  // minutos que toma un resurtido de picking (supuesto, ajustable)
+export const ZONAS_PICKING = ['Picking', 'Picking a todo nivel', 'Modula'];
+export const CLASES_ABC = ['A', 'B', 'C', 'S', 'F', 'P'];
+export const NOM_ABC = { A: 'A · alta frecuencia', B: 'B · media', C: 'C · baja', S: 'Sin venta en 90 d', F: 'Sin fuente de ventas', P: 'Pendiente de clasificación' };
+export const RECS = {
+  ASIG: ['Asignar ubicación de picking', 'Se vende con frecuencia y todo su stock está en reserva: cada pedido obliga a bajar de reserva.'],
+  DORADA: ['Bajar a zona dorada', 'Artículo A sin ninguna ubicación de picking a la altura de la mano.'],
+  PESO: ['Bajar por peso (ergonomía)', 'Artículo pesado ubicado por encima de la altura dorada en picking.'],
+  CORTA: ['Ubicación de picking pequeña', 'Aunque la posición se llene, no aguanta los días mínimos de venta: obliga a resurtir todos los días. Pasarlo a una ubicación más grande o abrirle otra cara.'],
+  RESURTIR: ['Resurtir picking desde reserva', 'Lo que hay hoy en picking alcanza para menos de los días mínimos y hay stock en reserva.'],
+  LIBERAR: ['Liberar zona dorada', 'Ocupa posiciones de picking a la altura de la mano con baja o ninguna venta: pasarlo a reserva o a un nivel alto.'],
+  SOBRE: ['Pasar excedente a reserva', 'La cantidad en picking cubre demasiados días: ocupa cara de picking que otro artículo necesita.'],
+  DISPERSO: ['Consolidar ubicaciones de picking', 'Está repartido en demasiadas ubicaciones de picking: más recorrido y más conteos.'],
+  MULTI: ['Ubicación uniproducto para el A', 'Artículo A compartiendo ubicación de picking con otras referencias: riesgo de error de picking.'],
+};
+
+// Con el formato de código de la bodega (geometria.js); las Modulas no tienen altura por nivel.
+const nivelDe = (cod) => { const p = parseUbic(cod); return p && p.area !== areaModulas() ? p.nivel : null; };
+export const firmaFormato = () => formatoActual().mascara + '|' + areaModulas();   // si cambia, hay que recalcular el slotting
+
+/** Clase de cobertura de una posición de picking: 0 menos de 1 día · 1 bajo el mínimo · 2 justa (hasta 2 × mínimo) · 3 bien · 4 sobrada (más del máximo). */
+export function claseCob(d, P = P_SLOT) { return d < 1 ? 0 : d < P.diasCaraMin ? 1 : d < 2 * P.diasCaraMin ? 2 : d <= P.diasCaraMax ? 3 : 4; }
+export const NOM_COB = ['Menos de 1 día: se resurte más de una vez al día', 'Bajo el mínimo', 'Justa: hasta el doble del mínimo', 'Bien dimensionada', 'Sobrada: más del máximo'];
+/** Unidades del artículo que caben en la ubicación: volumen útil (menos lo que ocupan otras referencias) ÷ volumen unitario del ERP.
+ *  Nunca menos de lo que ya hay guardado. Sin volumen del artículo o sin medidas de la ubicación: lo que hay hoy (est = true). */
+export function capacidadEn(E, r, it, q, f) {
+  if (!(it.vol_u > 0) || !r.volCm3) return { cap: q, est: true };
+  let otros = 0; for (const [j, qj] of r.qi) if (j !== it.idx) otros += qj * (E.items[j].vol_u || 0);
+  return { cap: Math.max(q, Math.floor((r.volCm3 * f - otros) / it.vol_u)), est: false };
+}
+export const areaDeCod = (cod) => { const p = parseUbic(cod); return p ? p.area : 'Otras'; };
+
+/** E: { items, ubic, det, detPorItem, detPorUbic, meta }. Devuelve resultados sin modificar E. */
+export function calcularSlotting(E, Pin = {}) {
+  const P = { ...P_SLOT, ...Pin }, zonas = E.meta.zonas, estibas = E.meta.estibas, nu = E.ubic.cod.length;
+  // ---- ubicaciones
+  const ub = Array.from({ length: nu }, (_, u) => {
+    const zona = zonas[E.ubic.zo[u]], cod = E.ubic.cod[u], n = nivelDe(cod), h = (E.ubic.h[u] || 140) / 100;
+    const base = n == null ? null : (n - 1) * h;            // altura estimada de la base de la ubicación (m)
+    const pick = ZONAS_PICKING.includes(zona);
+    const dorada = zona === 'Modula' || (pick && base != null && base <= P.alturaDorada);
+    const volCm3 = E.ubic.w[u] && E.ubic.l[u] && E.ubic.h[u] ? E.ubic.w[u] * E.ubic.l[u] * E.ubic.h[u] : null;
+    return { u, zona, estiba: estibas[E.ubic.te[u]], enPlano: areaDeCod(cod) !== 'Otras', pick, dorada, base, volCm3, skus: new Set(), qi: new Map(), q: 0, volUsado: 0, volCompleto: true, cob: null, cobHoy: null, cobI: null, cobK: null };
+  });
+  for (let d = 0; d < E.det.u.length; d++) {
+    const r = ub[E.det.u[d]], it = E.items[E.det.i[d]], q = E.det.q[d];
+    r.skus.add(it.idx); r.q += q; r.qi.set(it.idx, (r.qi.get(it.idx) || 0) + q);
+    if (it.vol_u > 0) r.volUsado += q * it.vol_u; else r.volCompleto = false;
+  }
+  for (const r of ub) r.llenado = r.volCm3 && r.q > 0 && r.volCompleto ? 100 * r.volUsado / r.volCm3 : null;
+
+  // ---- ABC por frecuencia de picking (líneas de venta 90 d), solo universo con ventas
+  const abc = new Array(E.items.length);
+  const conLineas = E.items.filter(it => it.clase === 'M' && it.l90 > 0).sort((a, b) => b.l90 - a.l90);
+  const totL = conLineas.reduce((s, it) => s + it.l90, 0); let acum = 0;
+  for (const it of conLineas) { acum += it.l90; const pct = 100 * acum / totL; abc[it.idx] = pct - 100 * it.l90 / totL < P.abcA ? 'A' : pct - 100 * it.l90 / totL < P.abcB ? 'B' : 'C'; }
+  for (const it of E.items) if (!abc[it.idx]) abc[it.idx] = it.clase === 'F' ? 'F' : it.clase === 'P' ? 'P' : 'S';
+
+  // ---- artículos
+  const art = E.items.map(it => {
+    const a = { idx: it.idx, abc: abc[it.idx], qPick: 0, qRes: 0, qOtra: 0, qDorada: 0, ubPick: 0, ubPickDorada: 0, ubRes: 0, ubMulti: 0, altoPeso: false, zonas: new Set(),
+      caras: [], capPick: 0, capEst: false, diasCap: null, resurt: null, resU: null, resQ: 0 };
+    const vistas = new Set();
+    for (const d of E.detPorItem[it.idx]) {
+      const r = ub[E.det.u[d]], q = E.det.q[d]; a.zonas.add(r.zona);
+      if (r.pick) { a.qPick += q; if (r.dorada) a.qDorada += q; else if (it.peso_u >= P.pesoPesado) a.altoPeso = true; }
+      else if (r.zona === 'Reserva') a.qRes += q; else a.qOtra += q;
+      if (vistas.has(r.u)) continue; vistas.add(r.u);
+      if (r.pick) { a.ubPick++; if (r.dorada) a.ubPickDorada++; if (r.skus.size > 1) a.ubMulti++; } else if (r.zona === 'Reserva') a.ubRes++;
+    }
+    const media = it.clase === 'M' && it.v90 != null ? it.v90 / 90 : null;
+    a.media = media; a.diasCara = media > 0 && a.qPick > 0 ? a.qPick / media : null;
+    a.pctDorada = a.qPick > 0 ? 100 * a.qDorada / a.qPick : null;
+    return a;
+  });
+
+  // ---- capacidad de cada cara de picking (unidades que caben) y la reserva con más inventario de cada artículo
+  const f = P.aprovecha / 100;
+  for (const r of ub) {
+    if (!r.q) continue;
+    for (const [i, q] of r.qi) {
+      const a = art[i], it = E.items[i];
+      if (r.pick && r.enPlano) { const c = capacidadEn(E, r, it, q, f); a.caras.push({ u: r.u, q, cap: c.cap, est: c.est }); a.capPick += c.cap; if (c.est) a.capEst = true; }
+      else if (r.pick) a.qTransito = (a.qTransito || 0) + q;   // PTL, carros de cluster y tránsito: stock de picking sin cara fija ni medidas
+      else if (r.zona === 'Reserva' && q > a.resQ) { a.resQ = q; a.resU = r.u; }
+    }
+  }
+  // ---- cobertura: una posición llena aguanta capPick ÷ venta diaria (las caras de un artículo se vacían una tras otra: cada una se resurte una vez por ciclo)
+  for (const a of art) {
+    const it = E.items[a.idx];
+    if (a.media > 0 && a.capPick > 0 && a.caras.some(c => !c.est)) { a.diasCap = a.capPick / a.media; a.resurt = a.caras.length * a.media / a.capPick; }
+    const recs = [], add = (k, prio) => recs.push({ k, prio });
+    const AB = a.abc === 'A' || a.abc === 'B';
+    if (AB && a.qPick === 0 && a.qRes > 0) add('ASIG', a.abc === 'A' ? 95 : 72);
+    if (a.abc === 'A' && a.qPick > 0 && a.qDorada === 0) add('DORADA', 85);
+    if (a.altoPeso) add('PESO', 80);
+    if (AB && a.diasCap != null && a.diasCap < P.diasCaraMin) add('CORTA', a.abc === 'A' ? 78 : 62);
+    if (AB && a.diasCara != null && a.diasCara < P.diasCaraMin && a.qRes > 0) add('RESURTIR', a.abc === 'A' ? 76 : 60);
+    if ((a.abc === 'C' || a.abc === 'S') && a.qDorada > 0) add('LIBERAR', a.abc === 'S' ? 66 : 58);
+    if (a.diasCara != null && a.diasCara > P.diasCaraMax) add('SOBRE', 50);
+    if (a.ubPick > P.maxUbicPicking) add('DISPERSO', 45);
+    if (a.abc === 'A' && a.ubMulti > 0) add('MULTI', 40);
+    recs.sort((x, y) => y.prio - x.prio);
+    a.recs = recs; a.rec = recs[0] ? recs[0].k : null; a.prio = recs[0] ? recs[0].prio : 0;
+  }
+  // cobertura de cada posición de picking: manda el artículo que primero la deja vacía
+  const cobs = []; let nBajo = 0, nCrit = 0;
+  for (const r of ub) {
+    if (!r.pick || !r.q || !r.enPlano) continue; let sv = false;
+    for (const i of r.qi.keys()) { const a = art[i];
+      if (a.diasCap != null) { if (r.cob == null || a.diasCap < r.cob) { r.cob = a.diasCap; r.cobHoy = a.diasCara; r.cobI = i; } }
+      else if (E.items[i].clase === 'M') sv = true; }
+    r.cobK = r.cob != null ? claseCob(r.cob, P) : sv ? 'sv' : null;
+    if (r.cob != null) { cobs.push(r.cob); if (r.cob < P.diasCaraMin) nBajo++; if (r.cob < 1) nCrit++; }
+  }
+  cobs.sort((x, y) => x - y);
+
+  // ---- KPIs y matriz zona × tipo de estiba
+  const lineas = (f) => art.reduce((s, a) => s + (f(a) ? (E.items[a.idx].l90 || 0) : 0), 0);
+  const totPicks = lineas(() => true);
+  const kpi = {
+    lineas90: totPicks,
+    pctPicksDorada: totPicks ? 100 * lineas(a => a.qDorada > 0) / totPicks : null,
+    pctPicksSinPicking: totPicks ? 100 * lineas(a => a.qPick === 0) / totPicks : null,
+    doradaOcupadas: 0, doradaConCS: 0, pickUbic: 0, pickMulti: 0,
+    cob: (() => { let qp = 0, qr = 0, md = 0, rs = 0, nRs = 0;
+      for (const a of art) { if (!(a.media > 0)) continue; qp += a.qPick; qr += a.qRes; md += a.media; if (a.resurt != null) { rs += a.resurt; nRs++; } }
+      return { n: cobs.length, bajo: nBajo, crit: nCrit, mediana: cobs.length ? cobs[Math.floor(cobs.length / 2)] : null, resurt: rs, artResurt: nRs,
+        diasPick: md ? qp / md : null, diasRes: md ? qr / md : null, uPick: qp, uRes: qr, ventaDia: md }; })(),
+    porRec: Object.fromEntries(Object.keys(RECS).map(k => [k, art.filter(a => a.recs.some(r => r.k === k)).length])),
+  };
+  const ubAbc = CLASES_ABC.map(() => new Float64Array(nu));
+  const mat = new Map();
+  for (const r of ub) {
+    const k = r.zona + '|' + r.estiba; let m = mat.get(k);
+    if (!m) { m = { zona: r.zona, estiba: r.estiba, def: 0, con: 0, uni: 0, multi: 0, q: 0, refs: new Set(), qAbc: Object.fromEntries(CLASES_ABC.map(c => [c, 0])), dorada: 0, llen: [] }; mat.set(k, m); }
+    m.def++; if (r.dorada) m.dorada++;
+    if (r.q > 0) { m.con++; m.q += r.q; if (r.skus.size > 1) m.multi++; else m.uni++; for (const i of r.skus) m.refs.add(i); if (r.llenado != null) m.llen.push(r.llenado); }
+    if (r.pick && r.q > 0) { kpi.pickUbic++; if (r.skus.size > 1) kpi.pickMulti++; }
+    if (r.dorada && r.q > 0) { kpi.doradaOcupadas++; let cs = 0, t = 0; for (const d of E.detPorUbic[r.u]) { const c = abc[E.det.i[d]]; t += E.det.q[d]; if (c === 'C' || c === 'S') cs += E.det.q[d]; } if (cs > t / 2) kpi.doradaConCS++; }
+  }
+  for (let d = 0; d < E.det.u.length; d++) {
+    const u = E.det.u[d], c = abc[E.det.i[d]], q = E.det.q[d], r = ub[u];
+    ubAbc[CLASES_ABC.indexOf(c)][u] += q; mat.get(r.zona + '|' + r.estiba).qAbc[c] += q;
+  }
+  const matriz = [...mat.values()];
+  for (const m of matriz) { m.nRefs = m.refs.size; delete m.refs; m.llen.sort((a, b) => a - b); m.llenMed = m.llen.length ? m.llen[Math.floor(m.llen.length / 2)] : null; m.nLlen = m.llen.length; delete m.llen; }
+  matriz.sort((a, b) => ZONAS_ORDEN(a.zona) - ZONAS_ORDEN(b.zona) || b.def - a.def);
+  return { P, ub, art, abc, kpi, matriz, ubAbc, totL, fmt: firmaFormato() };
+}
+const ZONAS_ORDEN = (z) => { const i = ['Picking', 'Picking a todo nivel', 'Modula', 'Reserva', 'Averías', 'Otra / sin zona'].indexOf(z); return i < 0 ? 9 : i; };
+
+// ====================================================================================================
+// Calidad del slotting y tareas accionables. Necesita la medalla (oro / plata / bronce) de cada ubicación,
+// que sale del plano 3D (calificacion.js): calDe(u) → { clase: 1 oro | 2 plata | 3 bronce, d: metros a la salida }.
+// Objetivo: las ubicaciones oro con los artículos A (frecuencia de pedido) y cada cara de picking con capacidad
+// para aguantar los días mínimos de venta sin resurtir.
+// ====================================================================================================
+export const TAREAS = {
+  RESURTIR: ['Resurtir hoy', 'Bajar de la reserva a la posición de picking: lo que hay hoy alcanza para menos del mínimo.'],
+  A_ORO: ['Mover A a oro', 'Artículo A sin ninguna posición de picking oro: cada pedido camina de más.'],
+  AMPLIAR: ['Cambiar a ubicación más grande', 'La posición es pequeña para lo que se vende: ni llena aguanta los días mínimos.'],
+  ASIGNAR: ['Crear posición de picking', 'Se pide con frecuencia y solo está en reserva.'],
+  SIN_RESPALDO: ['Sin respaldo en reserva', 'Picking por agotarse y no hay stock en reserva para resurtir: avisar a compras / abastecimiento.'],
+  LIBERAR: ['Liberar ubicación oro', 'Ubicación oro ocupada por un artículo C o sin venta: dejarla para un A.'],
+};
+export const NOM_MED = ['Sin calificar', 'Oro', 'Plata', 'Bronce'];
+const familia = (zona) => zona === 'Modula' ? 'M' : 'P';   // una Modula solo se cambia por otra bandeja de Modula
+
+const grupoVacio = (area, zona) => ({ area, zona, def: 0, con: 0, med: [0, 0, 0, 0], oroCon: 0, oroA: 0, oroB: 0, oroCS: 0, oroVac: 0, lTot: 0, lA: 0, lAm: [0, 0, 0, 0],
+  cobs: [], bajo: 0, crit: 0, abCon: 0, abBajo: 0, resurt: 0, tareas: 0 });
+/** Puntaje 0–100 de un grupo: 50 % A en oro (plata vale la mitad) · 25 % oro sin C ni sin venta · 25 % caras de A y B que aguantan el mínimo. */
+export function puntaje(g) {
+  const cA = g.lA > 0 ? (g.lAm[1] + 0.5 * g.lAm[2]) / g.lA : null, cO = g.oroCon > 0 ? 1 - g.oroCS / g.oroCon : null, cC = g.abCon > 0 ? 1 - g.abBajo / g.abCon : null;
+  let s = 0, w = 0; for (const [c, p] of [[cA, 50], [cO, 25], [cC, 25]]) if (c != null) { s += c * p; w += p; }
+  const score = w && g.lTot > 0 ? s / w * 100 : null;   // sin líneas de venta (área vacía) no se califica
+  return { score, cA, cO, cC, medalla: score == null ? 0 : score >= 75 ? 1 : score >= 50 ? 2 : 3 };
+}
+/** Suma varios grupos en uno (para totales por área, por zona o de todo el CEDI). */
+export function sumarGrupos(gs, area = 'Todas', zona = 'Todas') {
+  const t = grupoVacio(area, zona);
+  for (const g of gs) { for (const k of ['def', 'con', 'oroCon', 'oroA', 'oroB', 'oroCS', 'oroVac', 'lTot', 'lA', 'bajo', 'crit', 'abCon', 'abBajo', 'resurt', 'tareas']) t[k] += g[k];
+    for (let k = 0; k < 4; k++) { t.med[k] += g.med[k]; t.lAm[k] += g.lAm[k]; } for (const c of g.cobs) t.cobs.push(c); }
+  t.cobs.sort((x, y) => x - y); return cerrarGrupo(t);
+}
+function cerrarGrupo(g) { g.cobMed = g.cobs.length ? g.cobs[Math.floor(g.cobs.length / 2)] : null; Object.assign(g, puntaje(g)); return g; }
+
+export function calidadSlotting(E, S, calDe, Pin = {}) {
+  const P = { ...P_SLOT, ...S.P, ...Pin }, nu = E.ubic.cod.length, f = P.aprovecha / 100, ub = S.ub, art = S.art, minD = P.diasCaraMin;
+  const med = new Uint8Array(nu), dist = new Float32Array(nu), area = new Array(nu);
+  for (let u = 0; u < nu; u++) { const c = calDe(u); if (c) { med[u] = c.clase; dist[u] = c.d; } area[u] = areaDeCod(E.ubic.cod[u]); }
+  const domK = (u) => { let k = 0; for (let i = 1; i < 6; i++) if (S.ubAbc[i][u] > S.ubAbc[k][u]) k = i; return CLASES_ABC[k]; };   // clase ABC con más unidades en la ubicación
+
+  // ---- grupos área × zona (solo zonas de picking)
+  const G = new Map(), g = (u) => { const k = area[u] + '|' + ub[u].zona; let x = G.get(k); if (!x) { x = grupoVacio(area[u], ub[u].zona); G.set(k, x); } return x; };
+  const noUsar = new Set(['Bloqueado', 'Error de inventario']), EM = E.meta.estados_maestro || [];
+  const libre = (u) => ub[u].q === 0 && E.ubic.m[u] && !noUsar.has(EM[E.ubic.em[u]]) && med[u] > 0 && ub[u].volCm3 > 0;
+  const vac = new Map(), oroCS = new Map(), push = (M, k, u) => { let l = M.get(k); if (!l) M.set(k, l = []); l.push(u); };
+  for (const r of ub) {
+    if (!r.pick) continue; const u = r.u, x = g(u), m = med[u]; x.def++; x.med[m]++;
+    if (!r.q) { if (m === 1) x.oroVac++; if (libre(u)) push(vac, area[u], u); continue; }
+    x.con++; const k = domK(u);
+    if (m === 1) { x.oroCon++; if (k === 'A') x.oroA++; else if (k === 'B') x.oroB++; else if (k === 'C' || k === 'S') { x.oroCS++; push(oroCS, area[u], u); } }
+    if (r.cob != null) { x.cobs.push(r.cob); if (r.cob < minD) x.bajo++; if (r.cob < 1) x.crit++;
+      if (k === 'A' || k === 'B') { x.abCon++; if (r.cob < minD) x.abBajo++; } }
+  }
+  for (const a of art) { const l90 = E.items[a.idx].l90 || 0; if (!a.caras.length) continue;
+    for (const c of a.caras) { const x = g(c.u), p = a.qPick > 0 ? c.q / a.qPick : 0;
+      x.lTot += l90 * p; if (a.abc === 'A') { x.lA += l90 * p; x.lAm[med[c.u]] += l90 * p; }
+      if (a.resurt != null) x.resurt += a.resurt / a.caras.length; } }
+  const porDist = (x, y) => med[x] - med[y] || dist[x] - dist[y];
+  for (const l of vac.values()) l.sort(porDist); for (const l of oroCS.values()) l.sort(porDist);
+
+  // ---- tareas
+  const usada = new Set(), tareas = [], capEn = (u, it) => it.vol_u > 0 ? Math.floor(ub[u].volCm3 * f / it.vol_u) : null;
+  const lMax = Math.max(1, ...art.filter(a => a.abc === 'A').map(a => E.items[a.idx].l90 || 0));
+  const peso = (it) => Math.min(9.9, 10 * Math.sqrt((it.l90 || 0) / lMax));   // dentro del mismo tipo, primero lo que más se pide
+  const sirve = (u, it, o) => { const r = ub[u];
+    if (usada.has(u) || med[u] > o.maxMed || med[u] < (o.minMed || 1) || familia(r.zona) !== o.fam) return false;
+    if (it.peso_u >= P.pesoPesado && r.base != null && r.base > P.alturaDorada) return false;                    // lo pesado no sube
+    const c = capEn(u, it); return c == null ? r.volCm3 >= (o.volMin || 0) : c >= o.minCap; };
+  const buscar = (lista, it, o) => { if (lista) for (const u of lista) if (sirve(u, it, o)) return u; return null; };
+  const nueva = (tipo, base, a, x) => { const it = E.items[a.idx], t = { tipo, prio: base + peso(it), i: a.idx, abc: a.abc, l90: it.l90 || 0, media: a.media, de: null, a: null, swap: false, q: null,
+      area: null, zona: null, capAntes: a.capPick, cobAntes: a.diasCap, hoy: a.diasCara, resAntes: a.resurt, capDesp: null, cobDesp: null, resDesp: null, hoyDesp: null, medAntes: null, medDesp: null, resU: a.resU, resQ: a.resQ, nota: '', ...x };
+    const ref = t.de != null ? t.de : t.a; if (ref != null) { t.area = area[ref]; t.zona = ub[ref].zona; }
+    if (t.de != null && t.medAntes == null) t.medAntes = med[t.de]; if (t.a != null) { t.medDesp = med[t.a]; usada.add(t.a); }
+    tareas.push(t); return t; };
+  const conCambio = (a, cara, capNueva) => { const cap = a.capPick - cara.cap + capNueva; return { capDesp: cap, cobDesp: a.media > 0 ? cap / a.media : null, resDesp: a.media > 0 && cap > 0 ? a.caras.length * a.media / cap : null }; };
+  const AB = art.filter(a => (a.abc === 'A' || a.abc === 'B')).sort((x, y) => (E.items[y.idx].l90 || 0) - (E.items[x.idx].l90 || 0));
+  const hecho = new Map();   // artículo → tarea de cambio de ubicación que ya tiene
+
+  // 1) A sin ninguna cara oro → ubicación oro vacía de su área que aguante el mínimo; si no hay, intercambio con una oro ocupada por C / sin venta
+  for (const a of AB) {
+    if (a.abc !== 'A' || !a.caras.length) continue; const it = E.items[a.idx];
+    const meds = a.caras.map(c => med[c.u]).filter(m => m > 0); if (!meds.length) continue; const mejor = Math.min(...meds); if (mejor === 1) continue;
+    const cara = a.caras.reduce((p, c) => c.q > p.q ? c : p), ar = area[cara.u], fam = familia(ub[cara.u].zona), volMin = ub[cara.u].volCm3 || 0;
+    const need = Math.max(cara.q, Math.ceil((a.media || 0) * minD) - (a.capPick - cara.cap));
+    let dest = buscar(vac.get(ar), it, { maxMed: 1, minCap: need, fam, volMin }) ?? buscar(vac.get(ar), it, { maxMed: 1, minCap: cara.q, fam, volMin }), swap = false, nota = '';
+    if (dest == null) { dest = buscar(oroCS.get(ar), it, { maxMed: 1, minCap: cara.q, fam, volMin }); swap = dest != null; }
+    if (dest == null && mejor === 3) { dest = buscar(vac.get(ar), it, { maxMed: 2, minCap: cara.q, fam, volMin }); if (dest != null) nota = 'No hay oro disponible en el área: sube a plata.'; }
+    if (dest == null) nota = 'No hay ubicación oro vacía ni para intercambiar en el área ' + ar + ' donde quepa: primero liberar una oro.';
+    const cD = dest != null ? (capEn(dest, it) ?? cara.cap) : null;
+    hecho.set(a.idx, nueva('A_ORO', 88, a, { de: cara.u, a: dest, swap, q: cara.q, nota, ...(dest != null ? conCambio(a, cara, cD) : {}) }));
+  }
+  // 2) A / B cuya posición llena no aguanta el mínimo → ubicación vacía más grande, sin perder medalla
+  for (const a of AB) {
+    if (a.diasCap == null || a.diasCap >= minD || !a.caras.length) continue; const it = E.items[a.idx];
+    const previa = hecho.get(a.idx); if (previa && previa.cobDesp != null && previa.cobDesp >= minD) continue;
+    const enMapa = a.caras.filter(c => med[c.u] > 0); if (!enMapa.length) continue;
+    const cara = enMapa.reduce((p, c) => c.cap < p.cap ? c : p), ar = area[cara.u], fam = familia(ub[cara.u].zona);
+    const need = Math.max(cara.q, Math.ceil(a.media * minD) - (a.capPick - cara.cap)), mAct = med[cara.u] || 3, base = a.abc === 'A' ? 80 : 70;
+    if (it.vol_u > 0) {
+      let dest = buscar(vac.get(ar), it, { maxMed: mAct, minCap: need, fam }), nota = '';
+      if (dest == null) { dest = buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam }); if (dest != null) nota = 'La ubicación vacía que aguanta el mínimo tiene peor medalla: valore abrir otra cara en su lugar.'; }
+      if (dest == null) nota = 'No hay ubicación vacía en el área ' + ar + ' con capacidad para ' + minD + ' días: abrir otra cara de picking o programar ' + a.resurt.toFixed(1) + ' resurtidos al día.';
+      const cD = dest != null ? capEn(dest, it) : null;
+      hecho.set(a.idx, nueva('AMPLIAR', base, a, { de: cara.u, a: dest, q: cara.q, nota, ...(dest != null ? conCambio(a, cara, cD) : {}) }));
+    } else hecho.set(a.idx, nueva('AMPLIAR', base, a, { de: cara.u, q: cara.q, nota: 'El artículo no tiene volumen en el ERP: la capacidad se tomó como lo que hay hoy. Medir el artículo o validar en piso.' }));
+  }
+  // 3) Resurtir hoy: stock de picking bajo el mínimo y hay reserva (se baja de la reserva con más inventario)
+  for (const a of AB) {
+    if (a.diasCara == null || a.diasCara >= minD || !(a.resQ > 0) || !a.caras.length) continue;
+    const cara = a.caras.reduce((p, c) => (c.cap - c.q) > (p.cap - p.q) ? c : p), hueco = cara.cap - cara.q; if (hueco <= 0) continue;
+    const q = Math.min(a.resQ, hueco), qp = a.qPick + q, libreAntes = !usada.has(cara.u);
+    nueva('RESURTIR', a.diasCara < 1 ? (a.abc === 'A' ? 95 : 78) : (a.abc === 'A' ? 84 : 66), a, { de: a.resU, a: cara.u, q, medAntes: med[cara.u], hoyDesp: a.media > 0 ? qp / a.media : null, cobDesp: a.diasCap, capDesp: a.capPick, resDesp: a.resurt });
+    if (libreAntes) usada.delete(cara.u);   // el destino es su propia cara: no se "consume"
+  }
+  // 4) A / B solo en reserva → crear posición de picking (oro para A, plata o mejor para B) en el área donde está su reserva
+  for (const a of AB) {
+    if (a.qPick > 0 || !(a.resQ > 0) || a.resU == null) continue; const it = E.items[a.idx], ar = area[a.resU], need = Math.max(1, Math.ceil((a.media || 0) * minD));
+    const dest = buscar(vac.get(ar), it, { maxMed: a.abc === 'A' ? 1 : 2, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: 1, fam: 'P' });
+    const cD = dest != null ? (capEn(dest, it) ?? a.resQ) : null, q = dest != null ? Math.min(a.resQ, cD) : null;
+    nueva('ASIGNAR', a.abc === 'A' ? 86 : 68, a, { de: a.resU, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
+      nota: dest == null ? 'No hay ubicación de picking vacía en el área ' + ar + '.' : '' });
+  }
+  // 5) A con picking por agotarse y sin reserva
+  for (const a of AB) { if (a.abc !== 'A' || a.diasCara == null || a.diasCara >= minD || a.resQ > 0 || !a.caras.length) continue;
+    nueva('SIN_RESPALDO', 72, a, { de: a.caras.reduce((p, c) => c.q > p.q ? c : p).u, q: a.qPick }); }
+  // 6) Oro ocupada por C / sin venta (las que no entraron en un intercambio) → bronce vacía de su área, o a reserva
+  for (const [ar, lista] of oroCS) for (const u of lista) {
+    if (usada.has(u)) continue; let i = -1, q = -1; for (const [j, qj] of ub[u].qi) if (qj > q) { q = qj; i = j; } if (i < 0) continue;
+    const a = art[i], it = E.items[i], dest = buscar(vac.get(ar), it, { maxMed: 3, minMed: 3, minCap: q, fam: familia(ub[u].zona), volMin: ub[u].volCm3 });
+    nueva('LIBERAR', a.abc === 'S' ? 55 : 50, a, { de: u, a: dest, q, nota: dest == null ? 'Sin bronce vacía en el área: pasar a reserva.' : '' });
+  }
+  tareas.sort((x, y) => y.prio - x.prio); tareas.forEach((t, k) => { t.n = k + 1; });
+  const porUbic = new Map(), porItem = new Map(), porTipo = Object.fromEntries(Object.keys(TAREAS).map(k => [k, 0]));
+  for (const t of tareas) { porTipo[t.tipo]++; for (const u of [t.de, t.a]) if (u != null) push(porUbic, u, t); push(porItem, t.i, t);
+    const ref = t.de != null && ub[t.de].pick ? t.de : t.a; if (ref != null && ub[ref].pick) g(ref).tareas++; }
+  const grupos = [...G.values()].map(x => { x.cobs.sort((p, q) => p - q); return cerrarGrupo(x); }).sort((x, y) => x.area.localeCompare(y.area) || x.zona.localeCompare(y.zona));
+  const por = (k) => [...new Set(grupos.map(x => x[k]))].map(v => sumarGrupos(grupos.filter(x => x[k] === v), k === 'area' ? v : 'Todas', k === 'zona' ? v : 'Todas'));
+  return { P, grupos, porArea: por('area'), porZona: por('zona'), total: sumarGrupos(grupos), tareas, porTipo, porUbic, porItem, med, dist, area };
+}
+
+/** Ahorro estimado si se ejecutan las tareas que cambian la cara de picking (A_ORO, AMPLIAR, ASIGNAR, LIBERAR) frente a hoy.
+ *  Recorrido de una línea = ida y vuelta desde los muelles hasta el frente del módulo (distancia del Gemelo 3D, en ángulo recto por
+ *  pasillos; el mezanine suma su penalización). Las líneas de 90 d de un artículo se reparten entre sus caras según las unidades.
+ *  shortcut: cada viaje se toma como ida y vuelta por línea dividido entre "líneas por viaje"; no modela rutas de lotes (TSP). Con
+ *  datos de pedidos (líneas por pedido y secuencia) se podría simular la ruta real. */
+export function ahorroSlotting(E, S, Q, Pin = {}) {
+  const P = { ...P_SLOT, ...S.P, ...Pin }, ida = (u) => u != null && Q.med[u] > 0 ? Q.dist[u] : null, l90 = (a) => E.items[a.idx].l90 || 0;
+  const linCara = (a, u) => { const c = a.caras.find(c => c.u === u); return c && a.qPick > 0 ? l90(a) * c.q / a.qPick : 0; };
+  let mHoy = 0, lineas = 0, sinPlano = 0, linReserva = 0;
+  for (const a of S.art) { const l = l90(a); if (!l) continue;
+    if (a.caras.length) for (const c of a.caras) { const d = ida(c.u), x = linCara(a, c.u); if (d == null) sinPlano += x; else { mHoy += 2 * d * x; lineas += x; } }
+    else if (a.qPick === 0 && ida(a.resU) != null) { mHoy += 2 * ida(a.resU) * l; lineas += l; linReserva += l; }
+    else sinPlano += l; }
+  const porTipo = {}, vistos = new Set(); let ahorroM = 0, resDia = 0, nTareas = 0, linAsig = 0;
+  for (const t of Q.tareas) {
+    if (t.a == null || t.de == null || !['A_ORO', 'AMPLIAR', 'ASIGNAR', 'LIBERAR'].includes(t.tipo)) continue;
+    const k = t.i + '|' + t.de; if (vistos.has(k)) continue; vistos.add(k);   // un artículo con dos tareas sobre la misma cara cuenta una vez
+    const a = S.art[t.i], d0 = ida(t.de), d1 = ida(t.a); if (d0 == null || d1 == null) continue;
+    let x = t.tipo === 'ASIGNAR' ? 2 * (d0 - d1) * l90(a) : 2 * (d0 - d1) * linCara(a, t.de);
+    if (t.tipo === 'ASIGNAR') linAsig += l90(a);
+    if (t.swap) { let i = -1, q = -1; for (const [j, qj] of S.ub[t.a].qi) if (qj > q) { q = qj; i = j; }   // el C / sin venta del destino pasa al origen
+      if (i >= 0) x -= 2 * (d0 - d1) * linCara(S.art[i], t.a); }
+    if (t.tipo === 'AMPLIAR' && t.resAntes != null && t.resDesp != null) resDia += t.resAntes - t.resDesp;
+    ahorroM += x; nTareas++; porTipo[t.tipo] = (porTipo[t.tipo] || 0) + x;
+  }
+  const mes = 30 / 90, viaje = Math.max(1, P.lineasViaje), horas = (m) => m / viaje / Math.max(0.1, P.velPick) / 3600;
+  return { P, lineas, sinPlano, linReserva, linAsig, nTareas, porTipo, resDia,
+    mHoyMes: mHoy * mes / viaje, ahorroMMes: ahorroM * mes / viaje, pct: mHoy ? 100 * ahorroM / mHoy : null,
+    hHoyMes: horas(mHoy * mes), ahorroHMes: horas(ahorroM * mes), ahorroResHMes: resDia * 30 * P.minResurt / 60,
+    mLinHoy: lineas ? mHoy / lineas : null, mLinDesp: lineas ? (mHoy - ahorroM) / lineas : null };
+}
+
+// ---------------------------------------------------------------- picking por ondas
+const sinTildes = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+/** Zona de destelle de un artículo: la primera cuyas palabras aparezcan en su sublínea o al inicio de su descripción; si ninguna, la que no tiene palabras. */
+export function zonaDestello(it, destellos) {
+  const sub = sinTildes(it.sublinea), des = sinTildes(it.desc);
+  const k = destellos.findIndex(z => (z.palabras || []).some(p => { const w = sinTildes(p); return w && (sub.includes(w) || des.startsWith(w)); }));
+  return k >= 0 ? k : destellos.findIndex(z => !(z.palabras || []).length);
+}
+/** Picking por ondas en viajes de carro: cada día que se vendió un artículo es una visita a su ubicación principal (no una por cliente),
+ * y el recorrido de cada viaje crece con la distancia de sus visitas a su destello (en ángulo recto, más la subida al mezanine).
+ * Compara hoy contra el estado tras las tareas que mueven caras de picking. ondas: /api/ondas.
+ * shortcut: sin capacidad del carro no se arman viajes; se compara la distancia media por visita, que es la parte del recorrido que cambia el slotting. */
+export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}) {
+  const P = { ...P_SLOT, ...S.P, ...Pin };
+  if (!destellos || !destellos.length) return { sinDestello: true };
+  const cen = new Map();   // centro de cada área, con las ubicaciones calificadas
+  for (let u = 0; u < E.ubic.cod.length; u++) { const c = calDe(u); if (!c || c.x == null) continue; let s = cen.get(c.area); if (!s) cen.set(c.area, s = [0, 0, 0]); s[0] += c.x; s[1] += c.z; s[2]++; }
+  const zonas = destellos.map(z => { const ps = (z.areas || []).map(a => cen.get(String(a))).filter(Boolean);
+    return { ...z, punto: ps.length ? [ps.reduce((t, p) => t + p[0] / p[2], 0) / ps.length, ps.reduce((t, p) => t + p[1] / p[2], 0) / ps.length] : null,
+      faltan: (z.areas || []).filter(a => !cen.has(String(a))), dHoy: 0, dDesp: 0, visitas: 0, arts: 0 }; });
+  // ubicación principal de cada artículo, hoy y después de las tareas (la cara con más unidades; sin cara, la reserva)
+  const caras = new Map();
+  for (const a of S.art) if (a.caras.length) caras.set(a.idx, new Map(a.caras.map(c => [c.u, c.q])));
+  const mover = (i, de, a) => { const m = caras.get(i); if (m && m.has(de)) { const q = m.get(de); m.delete(de); m.set(a, (m.get(a) || 0) + q); } };
+  const vistos = new Set();
+  for (const t of Q.tareas) {
+    if (t.a == null || !['A_ORO', 'AMPLIAR', 'ASIGNAR', 'LIBERAR'].includes(t.tipo)) continue;
+    const k = t.i + '|' + t.de; if (vistos.has(k)) continue; vistos.add(k);
+    if (t.swap) { let i = -1, q = -1; for (const [j, qj] of S.ub[t.a].qi) if (qj > q) { q = qj; i = j; } if (i >= 0 && t.de != null) mover(i, t.a, t.de); }   // el C del destino pasa al origen
+    if (t.tipo === 'ASIGNAR') caras.set(t.i, new Map([[t.a, t.q || 1]])); else if (t.de != null) mover(t.i, t.de, t.a);
+  }
+  const principal = (a, m) => { if (m && m.size) { let b = null, bq = -1; for (const [u, q] of m) if (q > bq) { bq = q; b = u; } return b; } return a.qPick === 0 ? a.resU : null; };
+  const idxSku = new Map(E.items.map((it, i) => [it.sku, i]));
+  let sinZona = 0, sinPlano = 0, vis = 0, dVisHoy = 0, dVisDesp = 0, ergoHoy = 0, ergoDesp = 0, resHoy = 0, resDesp = 0;
+  const hoyCara = (a) => principal(a, a.caras.length ? new Map(a.caras.map(c => [c.u, c.q])) : null);
+  ondas.sku.forEach((sku, s) => {
+    const i = idxSku.get(sku); if (i == null) return; const a = S.art[i], dias = ondas.dias[s];
+    const z = zonaDestello(E.items[i], destellos), u0 = hoyCara(a), u1 = principal(a, caras.get(i)), c0 = u0 != null && calDe(u0), c1 = u1 != null && calDe(u1);
+    if (z < 0 || !zonas[z].punto) { sinZona += dias.length; return; }
+    if (!c0 || !c1 || c0.x == null || c1.x == null) { sinPlano += dias.length; return; }
+    const Z = zonas[z], aZ = (c) => Math.abs(c.x - Z.punto[0]) + Math.abs(c.z - Z.punto[1]) + c.sube, d0 = aZ(c0) * dias.length, d1 = aZ(c1) * dias.length;   // al destello del artículo, no al del área
+    Z.arts++; Z.visitas += dias.length; Z.dHoy += d0; Z.dDesp += d1; vis += dias.length; dVisHoy += d0; dVisDesp += d1;
+    if (c0.ergo < 3) ergoHoy += dias.length; if (c1.ergo < 3) ergoDesp += dias.length;
+    if (!a.caras.length) resHoy += dias.length; if (!caras.get(i)) resDesp += dias.length;
+  });
+  return { P, zonas, dias: ondas.fechas.length, desde: ondas.fechas[0], hasta: ondas.fechas[ondas.fechas.length - 1], visitas: vis, sinZona, sinPlano,
+    ergoHoy, ergoDesp, resHoy, resDesp, mVisHoy: vis ? dVisHoy / vis : null, mVisDesp: vis ? dVisDesp / vis : null, pctVis: dVisHoy ? 100 * (dVisHoy - dVisDesp) / dVisHoy : null };
+}

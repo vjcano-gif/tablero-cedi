@@ -1,0 +1,718 @@
+// Tablero CEDI: carga del paquete de datos, indicadores por parámetros y vistas conectadas.
+import './datos_local.js';   // primero: responde las llamadas /api/* desde este navegador
+import { crearMapa } from './mapa.js';
+import { instalarCarga } from './carga.js';
+import { instalarAyuda } from './ayuda.js';
+import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, firmaFormato, claseCob, P_SLOT, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const nf0 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
+const nf2 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
+const N = (v, f = nf0) => (v == null || Number.isNaN(v)) ? '—' : f.format(v);
+const millones = (v) => v == null ? '—' : (Math.abs(v) >= 1e9 ? nf2.format(v / 1e9) + ' mil M' : Math.abs(v) >= 1e6 ? nf1.format(v / 1e6) + ' M' : nf0.format(v));
+const fechaCorta = (s) => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '—';
+const dias = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+const SIN_FUENTE = '<span class="sf">Sin fuente de ventas</span>';
+const PEND = '<span class="sf">Pendiente de clasificación</span>';
+
+const P_DEF = { diasObjetivo: 90, umbralBaja: 30, umbralSobre: 180, umbralAntig: 365, ventanaSinVenta: 90, baseMedia: '90', ...P_SLOT };
+export const E = {
+  P: { ...P_DEF, ...JSON.parse(localStorage.getItem('cedi.params') || '{}') },
+  meta: null, items: [], det: null, ubic: null, detPorItem: [], detPorUbic: [], agUbic: null, firma: null, mapa: null,
+  filtros: { acciones: { alerta: '', clase: '', texto: '', area: '', orden: 'crit' }, demanda: { texto: '', estado: '' }, antig: { texto: '', solo: 'ant' }, estados: { cat: 'nodisp', texto: '' } },
+};
+window.__cedi = E;
+
+const ALERTAS = {
+  CLASIF: 'Pendiente de clasificación', AGOT: 'Riesgo de agotamiento', SINVTA: 'Sin venta observada', SOBRE: 'Exceso de inventario',
+  ANTIG: 'Stock antiguo', RESTR: 'No disponible / restringido',
+};
+const CLASES = { M: 'Artículo', F: 'Sin fuente de ventas', P: 'Pendiente' };
+
+// ------------------------------------------------------------------ carga
+async function cargar() {
+  const r = await fetch('/api/datos');
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'No hay datos'); }
+  const j = await r.json();
+  E.meta = j.meta; E.det = j.det; E.ubic = j.ubic; E.firma = j.meta.firma;
+  const c = j.items, n = c.sku.length, claves = Object.keys(c);
+  E.items = Array.from({ length: n }, (_, i) => { const o = { idx: i }; for (const k of claves) o[k] = c[k][i]; return o; });
+  E.detPorItem = Array.from({ length: n }, () => []);
+  E.detPorUbic = Array.from({ length: E.ubic.cod.length }, () => []);
+  for (let d = 0; d < E.det.u.length; d++) { E.detPorItem[E.det.i[d]].push(d); E.detPorUbic[E.det.u[d]].push(d); }
+  E.idxUbic = new Map(E.ubic.cod.map((cd, i) => [cd, i]));
+  E.idxSku = new Map(E.items.map(it => [it.sku, it.idx]));
+  for (const it of E.items) { const s = new Set(); for (const d of E.detPorItem[it.idx]) s.add(E.ubic.ar[E.det.u[d]]); it.areas = s; it.buscable = (it.sku + ' ' + (it.desc || '')).toLowerCase(); }
+  recalcular();
+}
+
+/** Vuelve a armar los índices por artículo y por ubicación y recalcula todo (lo usa el laboratorio al mover inventario de práctica). */
+export function reindexar() {
+  E.detPorItem = Array.from({ length: E.items.length }, () => []); E.detPorUbic = Array.from({ length: E.ubic.cod.length }, () => []);
+  for (let d = 0; d < E.det.u.length; d++) { E.detPorItem[E.det.i[d]].push(d); E.detPorUbic[E.det.u[d]].push(d); }
+  recalcular();
+}
+// ------------------------------------------------------------------ indicadores por parámetros
+export function recalcular() {
+  const P = E.P, V = E.meta.ventas, corteV = V.disponible ? V.corte : null;
+  const base90 = P.baseMedia === '90';
+  const ventanaConfirmada = V.disponible && P.ventanaSinVenta <= V.dias_bloque_continuo;
+  E.ventanaConfirmada = ventanaConfirmada;
+  for (const it of E.items) {
+    it.qAnt = 0; it.noDisp = it.exist - it.q_disp;
+    for (const d of E.detPorItem[it.idx]) { const e = E.det.ed[d]; if (e != null && e >= P.umbralAntig) it.qAnt += E.det.q[d]; }
+    const esM = it.clase === 'M' && V.disponible;
+    it.m30 = esM && V.completa30 ? it.v30 / 30 : null;
+    it.m90 = esM && V.completa90 ? it.v90 / 90 : null;
+    it.media = base90 ? it.m90 : it.m30;
+    it.cob = esM && it.media > 0 ? it.q_disp / it.media : null;
+    it.tend = esM && V.completa30 && V.completa_prev30 && it.vprev30 > 0 ? (it.v30 / it.vprev30 - 1) * 100 : null;
+    it.diasSinVenta = esM && it.ult_venta ? dias(corteV, it.ult_venta) : null;
+    it.sinVenta = esM && it.exist > 0 && (it.ult_venta == null || it.diasSinVenta >= P.ventanaSinVenta);
+    it.exceso = esM && it.media > 0 ? Math.max(0, it.q_disp - it.media * P.diasObjetivo) : null;
+    it.nueva = it.f_alta && corteV ? dias(corteV, it.f_alta) <= 180 : false;
+    it.diasInv = esM && it.m90 > 0 ? it.exist / it.m90 : null;
+    it.rot = !esM || it.m90 == null ? null : (it.m90 > 0 ? (it.diasInv <= 30 ? 0 : it.diasInv <= 90 ? 1 : it.diasInv <= 180 ? 2 : 3) : 4);
+    const a = [];
+    if (it.clase === 'P') a.push('CLASIF');
+    if (esM && it.media > 0 && it.cob < P.umbralBaja) a.push('AGOT');
+    if (it.sinVenta) a.push('SINVTA');
+    if (esM && it.media > 0 && it.cob > P.umbralSobre) a.push('SOBRE');
+    if (it.qAnt > 0) a.push('ANTIG');
+    if (it.noDisp - it.q_recog > 0) a.push('RESTR');
+    it.alertas = a;
+    const [accion, razon, crit] = decidir(it, P, base90, ventanaConfirmada);
+    it.accion = accion; it.razon = razon; it.crit = crit;
+  }
+  // agregados por ubicación (para el mapa y para concentración por área)
+  const nu = E.ubic.cod.length;
+  const ag = { u: new Float64Array(nu), nSku: new Uint16Array(nu), edad: new Int32Array(nu).fill(-1), sinFecha: new Float64Array(nu), cat: Array.from({ length: 7 }, () => new Float64Array(nu)),
+    sinVta: new Float64Array(nu), uM: new Float64Array(nu), uF: new Float64Array(nu), uP: new Float64Array(nu), ant: new Float64Array(nu),
+    rot: Array.from({ length: 5 }, () => new Float64Array(nu)), venc: new Int32Array(nu).fill(99999), qCad: new Float64Array(nu), vd: new Float64Array(nu), mov: new Int32Array(nu).fill(99999) };
+  for (let u = 0; u < nu; u++) {
+    const ds = E.detPorUbic[u]; if (!ds.length) continue;
+    const vistos = new Set();
+    for (const d of ds) {
+      const q = E.det.q[d], it = E.items[E.det.i[d]], e = E.det.ed[d];
+      ag.u[u] += q; vistos.add(it.idx); ag.cat[E.det.c[d]][u] += q;
+      if (e == null) ag.sinFecha[u] += q; else { if (e > ag.edad[u]) ag.edad[u] = e; if (e >= P.umbralAntig) ag.ant[u] += q; }
+      if (it.clase === 'M') { ag.uM[u] += q; if (it.sinVenta) ag.sinVta[u] += q; if (it.rot != null) ag.rot[it.rot][u] += q; } else if (it.clase === 'F') ag.uF[u] += q; else ag.uP[u] += q;
+      const v = E.det.v[d], mv = E.det.mv[d]; if (E.det.vd[d]) ag.vd[u] += q; if (v != null) { ag.qCad[u] += q; if (v < ag.venc[u]) ag.venc[u] = v; } if (mv != null && mv < ag.mov[u]) ag.mov[u] = mv;
+    }
+    ag.nSku[u] = vistos.size;
+  }
+  E.agUbic = ag;
+  E.slot = calcularSlotting(E, E.P); E.calidad = null;
+  for (const a of E.slot.art) { const it = E.items[a.idx]; it.abc = a.abc; it.sl = a; }
+}
+
+function decidir(it, P, base90, ventanaConfirmada) {
+  const etqMedia = base90 ? 'media 90 d' : 'media 30 d';
+  if (it.alertas.includes('AGOT')) {
+    const sinDisp = it.q_disp === 0 && it.exist > 0;
+    return [sinDisp ? 'Liberar o reponer: hay existencia pero nada disponible' : 'Revisar reposición',
+      `Cobertura ${N(it.cob, nf1)} d = ${N(it.q_disp)} u disponibles ÷ ${N(it.media, nf2)} u/día (${etqMedia}); umbral ${P.umbralBaja} d.` + (sinDisp ? ` Existencia total ${N(it.exist)} u en estados no disponibles.` : ''),
+      80 + 20 * (1 - Math.min(1, it.cob / P.umbralBaja))];
+  }
+  if (it.sinVenta) {
+    const cuando = it.ult_venta ? `última salida observada ${fechaCorta(it.ult_venta)} (${N(it.diasSinVenta)} d)` : 'sin ninguna salida en los archivos leídos';
+    const prov = ventanaConfirmada ? '' : ' Indicador provisional: la ventana excede la cobertura continua de ventas.';
+    const nueva = it.nueva ? ` Referencia nueva (alta ERP ${fechaCorta(it.f_alta)}).` : '';
+    const base = `${N(it.exist)} u en existencia; ${cuando}, ventana ${P.ventanaSinVenta} d.${nueva}${prov} No implica obsolescencia: validar ensamble, consumo interno, sustitución o canal fuera de estos archivos.`;
+    if (it.qAnt > 0) return ['Priorizar revisión: sin venta y con stock antiguo', `${N(it.qAnt)} u con ≥ ${P.umbralAntig} d. ` + base, 70 + Math.min(9, it.edad_max / 400)];
+    return [it.nueva ? 'Validar lanzamiento / demanda (referencia nueva)' : 'Validar demanda o uso interno', base, it.nueva ? 35 : 55];
+  }
+  if (it.alertas.includes('SOBRE')) return ['Revisar sobrestock', `Cobertura ${N(it.cob, nf0)} d (${N(it.q_disp)} u ÷ ${N(it.media, nf2)} u/día, ${etqMedia}) supera ${P.umbralSobre} d. Exceso sobre ${P.diasObjetivo} d objetivo: ${N(it.exceso)} u.`, 45 + Math.min(9, it.cob / 400)];
+  if (it.qAnt > 0) return ['Rotar primero el stock antiguo', `${N(it.qAnt)} u con ≥ ${P.umbralAntig} d (edad máx. ${N(it.edad_max)} d) aunque el artículo tiene venta reciente.`, 40];
+  if (it.noDisp - it.q_recog > 0) return ['Gestionar existencias no disponibles', `${N(it.noDisp - it.q_recog)} u restringidas, en carga, por caducar o en área no vendible.`, 30];
+  if (it.media == null) return ['Validar cobertura de datos', 'La ventana de ventas no está completa: medias y cobertura no se calculan.', 10];
+  return ['Seguimiento', it.cob != null ? `Cobertura ${N(it.cob, nf0)} d dentro de los umbrales.` : 'Sin alertas con los parámetros actuales.', 0];
+}
+
+// ------------------------------------------------------------------ utilidades de UI
+function etiquetas(it) {
+  return it.alertas.map(a => `<span class="etq ${a}">${ALERTAS[a]}</span>`).join('') || '<span class="etq">Sin alerta</span>';
+}
+function celdaVenta(it, v, f = nf0) { return it.clase === 'F' ? SIN_FUENTE : it.clase === 'P' ? PEND : (v == null ? '<span class="sf">Incompleto</span>' : N(v, f)); }
+function celdaCob(it) { if (it.clase === 'F') return SIN_FUENTE; if (it.clase === 'P') return PEND; if (it.media == null) return '<span class="sf">Incompleto</span>'; if (!(it.media > 0)) return '<span class="sf">Sin demanda en la ventana</span>'; return N(it.cob, nf0) + ' d'; }
+function celdaTend(it) { if (it.clase !== 'M') return it.clase === 'F' ? SIN_FUENTE : PEND; if (it.tend == null) return '<span class="sf">Sin base comparable</span>'; return (it.tend > 0 ? '+' : '') + N(it.tend, nf0) + ' %'; }
+
+const COLS = {
+  sku: { t: 'Artículo', v: it => it.sku, h: it => `<b>${esc(it.sku)}</b>`, x: it => `="${it.sku}"` },
+  desc: { t: 'Descripción', v: it => it.desc || '', h: it => esc(it.desc || '') },
+  clase: { t: 'Universo', v: it => it.clase, h: it => `<span class="etq ${it.clase}">${CLASES[it.clase]}</span>`, x: it => CLASES[it.clase] },
+  alertas: { t: 'Alertas', v: it => it.alertas.length, h: etiquetas, x: it => it.alertas.map(a => ALERTAS[a]).join(' | ') },
+  accion: { t: 'Acción sugerida', v: it => it.accion, h: it => esc(it.accion) },
+  razon: { t: 'Razón', v: it => it.razon, h: it => `<span class="nota-mini">${esc(it.razon)}</span>` },
+  crit: { t: 'Criticidad', num: 1, v: it => it.crit, h: it => N(it.crit, nf0) },
+  exist: { t: 'Existencia', num: 1, v: it => it.exist },
+  disp: { t: 'Disponible', num: 1, v: it => it.q_disp },
+  nodisp: { t: 'No disponible', num: 1, v: it => it.noDisp },
+  recog: { t: 'Recogido', num: 1, v: it => it.q_recog },
+  rest: { t: 'Restringido', num: 1, v: it => it.q_rest },
+  carga: { t: 'Carga', num: 1, v: it => it.q_carga },
+  caduc: { t: 'Por caducar', num: 1, v: it => it.q_caduc },
+  novend: { t: 'Área no vendible', num: 1, v: it => it.q_novend },
+  v30: { t: 'Demanda 30 d', num: 1, v: it => it.clase === 'M' ? it.v30 : null, h: it => celdaVenta(it, it.v30), x: it => it.clase === 'M' ? it.v30 : 'Sin fuente de ventas' },
+  v90: { t: 'Demanda 90 d', num: 1, v: it => it.clase === 'M' ? it.v90 : null, h: it => celdaVenta(it, it.v90), x: it => it.clase === 'M' ? it.v90 : 'Sin fuente de ventas' },
+  m30: { t: 'Media/día 30 d', num: 1, v: it => it.m30, h: it => celdaVenta(it, it.m30, nf2), x: it => it.clase === 'M' ? it.m30 : 'Sin fuente de ventas' },
+  m90: { t: 'Media/día 90 d', num: 1, v: it => it.m90, h: it => celdaVenta(it, it.m90, nf2), x: it => it.clase === 'M' ? it.m90 : 'Sin fuente de ventas' },
+  tend: { t: '30 d vs 30 previos', num: 1, v: it => it.tend, h: celdaTend, x: it => it.clase !== 'M' ? 'Sin fuente de ventas' : it.tend == null ? 'Sin base comparable' : Math.round(it.tend) + '%' },
+  cob: { t: 'Cobertura', num: 1, v: it => it.cob, h: celdaCob, x: it => it.clase !== 'M' ? 'Sin fuente de ventas' : it.cob == null ? 'Sin demanda en la ventana' : Math.round(it.cob) },
+  exceso: { t: 'Exceso s/objetivo', num: 1, v: it => it.exceso, h: it => it.clase === 'M' ? N(it.exceso) : SIN_FUENTE, x: it => it.clase === 'M' ? it.exceso : '' },
+  ult: { t: 'Última salida obs.', v: it => it.ult_venta || '', h: it => it.clase === 'F' ? SIN_FUENTE : it.clase === 'P' ? PEND : (it.ult_venta ? fechaCorta(it.ult_venta) : '<span class="sf">Ninguna observada</span>'), x: it => it.clase === 'M' ? (it.ult_venta || 'Ninguna observada') : 'Sin fuente de ventas' },
+  dsv: { t: 'Días sin salida', num: 1, v: it => it.diasSinVenta, h: it => it.clase !== 'M' ? '—' : (it.diasSinVenta == null ? '<span class="sf">n/d</span>' : N(it.diasSinVenta)), x: it => it.diasSinVenta ?? '' },
+  emax: { t: 'Edad máx. (d)', num: 1, v: it => it.edad_max },
+  dinv: { t: 'Días de inventario', num: 1, v: it => it.diasInv, h: it => it.clase !== 'M' ? SIN_FUENTE : it.diasInv == null ? '<span class="sf">Sin venta 90 d</span>' : N(it.diasInv, nf0) },
+  qcad: { t: 'U. con caducidad', num: 1, v: it => it.q_cad },
+  qvenc: { t: 'U. vencidas', num: 1, v: it => it.q_vencido },
+  vmin: { t: 'Días a vencer (mín.)', num: 1, v: it => it.venc_min, h: it => it.venc_min == null ? '—' : (it.venc_min < 0 ? `<b style="color:#c92a2a">vencido hace ${N(-it.venc_min)}</b>` : N(it.venc_min)) },
+  movmin: { t: 'Días sin movimiento', num: 1, v: it => it.mov_min },
+  emin: { t: 'Edad mín. (d)', num: 1, v: it => it.edad_min },
+  eprom: { t: 'Edad prom. pond.', num: 1, v: it => it.edad_prom, h: it => N(it.edad_prom, nf0) },
+  qant: { t: 'U. antiguas', num: 1, v: it => it.qAnt },
+  r0: { t: '0–90 d', num: 1, v: it => it.r0 }, r1: { t: '91–180', num: 1, v: it => it.r1 }, r2: { t: '181–365', num: 1, v: it => it.r2 }, r3: { t: '366–730', num: 1, v: it => it.r3 }, r4: { t: '>730', num: 1, v: it => it.r4 },
+  sfecha: { t: 'Sin fecha', num: 1, v: it => it.q_sin_fecha },
+  valor: { t: 'Valor ERP art.', num: 1, v: it => it.valor, h: it => it.valor == null ? '<span class="sf">Sin ERP</span>' : N(it.valor) },
+  erpq: { t: 'Cant. ERP', num: 1, v: it => it.erp_total },
+  nubic: { t: 'Ubic.', num: 1, v: it => it.n_ubic },
+  abc: { t: 'ABC', v: it => CLASES_ABC.indexOf(it.abc) * -1, h: it => `<span class="etq abc${it.abc}">${it.abc === 'S' ? 'Sin venta' : it.abc}</span>`, x: it => NOM_ABC[it.abc] },
+  l90: { t: 'Líneas 90 d', num: 1, v: it => it.l90, h: it => it.clase === 'M' ? N(it.l90) : SIN_FUENTE, x: it => it.clase === 'M' ? it.l90 : '' },
+  peso: { t: 'Peso u (kg)', num: 1, v: it => it.peso_u, h: it => N(it.peso_u, nf1) },
+  qpick: { t: 'U. en picking', num: 1, v: it => it.sl.qPick },
+  qres: { t: 'U. en reserva', num: 1, v: it => it.sl.qRes },
+  ubpick: { t: 'Ubic. picking', num: 1, v: it => it.sl.ubPick },
+  pdor: { t: '% picking en zona dorada', num: 1, v: it => it.sl.pctDorada, h: it => it.sl.pctDorada == null ? '—' : N(it.sl.pctDorada, nf0) + ' %' },
+  cappick: { t: 'Capacidad picking (u)', num: 1, v: it => it.sl.caras.length ? it.sl.capPick : null },
+  dcap: { t: 'Posición llena aguanta (d)', num: 1, v: it => it.sl.diasCap, h: it => it.sl.diasCap == null ? '—' : N(it.sl.diasCap, nf1) },
+  resd: { t: 'Resurtidos / día', num: 1, v: it => it.sl.resurt, h: it => it.sl.resurt == null ? '—' : N(it.sl.resurt, nf2) },
+  dcara: { t: 'Stock de picking hoy (d)', num: 1, v: it => it.sl.diasCara, h: it => it.sl.diasCara == null ? '—' : N(it.sl.diasCara, nf1) },
+  multi: { t: 'Ubic. multiproducto', num: 1, v: it => it.sl.ubMulti },
+  rec: { t: 'Recomendación de slotting', v: it => it.sl.prio, h: it => it.sl.rec ? `<b>${RECS[it.sl.rec][0]}</b>${it.sl.recs.length > 1 ? `<br><span class="nota-mini">+ ${it.sl.recs.slice(1).map(r => RECS[r.k][0]).join(' · ')}</span>` : ''}` : '<span class="sf">Sin cambio</span>', x: it => it.sl.recs.map(r => RECS[r.k][0]).join(' | ') },
+  recr: { t: 'Por qué', v: it => it.sl.rec || '', h: it => it.sl.rec ? `<span class="nota-mini" style="display:block;min-width:300px">${esc(RECS[it.sl.rec][1])}</span>` : '', x: it => it.sl.rec ? RECS[it.sl.rec][1] : '' },
+};
+
+function tabla(cont, { cols, filas, orden, desc = true, nombre, limite = 150 }) {
+  let ord = orden, d = desc, lim = limite;
+  const pintar = () => {
+    const c = COLS[ord];
+    const f = [...filas].sort((a, b) => { const x = c.v(a), y = c.v(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * (d ? -1 : 1); });
+    const vis = f.slice(0, lim);
+    cont.innerHTML = `<div class="envoltura-tabla"><table class="tabla"><thead><tr>${cols.map(k => `<th data-k="${k}" class="${COLS[k].num ? 'num' : ''}">${COLS[k].t}${k === ord ? (d ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead>
+      <tbody>${vis.map(it => `<tr class="clic" data-i="${it.idx}">${cols.map(k => { const cc = COLS[k]; return `<td class="${cc.num ? 'num' : ''}">${cc.h ? cc.h(it) : N(cc.v(it))}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="pie-tabla"><span>${N(vis.length)} de ${N(f.length)} artículos mostrados${f.length > lim ? ' · <span class="enlace" data-mas="1">mostrar 300 más</span>' : ''}</span>
+      <button data-exp="1">Exportar selección completa (${N(f.length)}) a CSV</button></div>`;
+    cont.querySelectorAll('th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (k === ord) d = !d; else { ord = k; d = true; } pintar(); });
+    cont.querySelectorAll('tr.clic').forEach(tr => tr.onclick = () => abrirItem(+tr.dataset.i));
+    const mas = cont.querySelector('[data-mas]'); if (mas) mas.onclick = () => { lim += 300; pintar(); };
+    cont.querySelector('[data-exp]').onclick = () => exportar(f, cols, nombre);
+  };
+  pintar();
+}
+
+function exportar(filas, cols, nombre) {
+  const q = (v) => { if (v == null) return ''; const s = String(v); return /[";\n]/.test(s) && !s.startsWith('="') ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const lineas = [cols.map(k => COLS[k].t).join(';')];
+  for (const it of filas) lineas.push(cols.map(k => { const c = COLS[k]; let v = c.x ? c.x(it) : c.v(it); if (typeof v === 'number') v = String(Math.round(v * 100) / 100).replace('.', ','); return q(v); }).join(';'));
+  const m = E.meta; lineas.push('', `Cortes: WMS ${m.wms.corte}; ventas ${m.ventas.corte || 'n/d'}; ERP ${m.erp ? m.erp.corte : 'n/d'} (cortes distintos: no es conciliación). Parámetros: ${JSON.stringify(E.P)}`);
+  const b = new Blob(['\ufeff' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${nombre}_${m.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  E.ultimaExportacion = { nombre, filas: filas.length, columnas: cols.length };
+}
+
+function barras(filas, total, color = 'var(--acento)') {
+  const mx = Math.max(1, ...filas.map(f => f.v));
+  return `<div class="barras">${filas.map(f => `<div class="barra-fila"><span title="${esc(f.t)}">${esc(f.t)}</span><span class="pista"><i style="width:${(100 * f.v / mx).toFixed(1)}%;background:${f.c || color}"></i></span><span class="n">${N(f.v)}${total ? ` · ${N(100 * f.v / total, nf1)}%` : ''}</span></div>`).join('')}</div>`;
+}
+
+function lineaSvg(serie, { alto = 150, color = '#0b7285' } = {}) {
+  if (!serie.length) return '<p class="vacio">Sin datos</p>';
+  const W = 900, H = alto, m = { l: 46, r: 8, t: 8, b: 20 }, mx = Math.max(1, ...serie.map(s => s[1]));
+  const x = i => m.l + (W - m.l - m.r) * i / Math.max(1, serie.length - 1), y = v => H - m.b - (H - m.t - m.b) * v / mx;
+  const pts = serie.map((s, i) => `${x(i).toFixed(1)},${y(s[1]).toFixed(1)}`).join(' ');
+  const marcas = [0, Math.floor(serie.length / 2), serie.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px" preserveAspectRatio="none"><line x1="${m.l}" y1="${y(0)}" x2="${W - m.r}" y2="${y(0)}" stroke="#ccd5da"/><line x1="${m.l}" y1="${y(mx)}" x2="${W - m.r}" y2="${y(mx)}" stroke="#e6ebee"/>
+  <text x="${m.l - 5}" y="${y(mx) + 4}" font-size="10" text-anchor="end" fill="#5d6f79">${N(mx)}</text><text x="${m.l - 5}" y="${y(0) + 3}" font-size="10" text-anchor="end" fill="#5d6f79">0</text>
+  <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+  ${marcas.map(i => `<text x="${x(i)}" y="${H - 5}" font-size="10" text-anchor="${i === 0 ? 'start' : i === serie.length - 1 ? 'end' : 'middle'}" fill="#5d6f79">${fechaCorta(serie[i][0])}</text>`).join('')}</svg>`;
+}
+
+// ------------------------------------------------------------------ cabecera
+function cabecera() {
+  const m = E.meta;
+  $('#hUn').textContent = `Bodega ${m.unidad_negocio}`;
+  const c = (t, corte, rez, extra = '') => `<span class="corte ${corte ? (rez > 3 ? 'rezago' : '') : 'falta'}"><b>${t}</b> ${corte ? 'corte ' + fechaCorta(corte) + ` · rezago ${rez} d` : 'sin fuente válida'}${extra}</span>`;
+  $('#hCortes').innerHTML = c('WMS', m.wms.corte, m.wms.rezago_dias) + c('Ventas', m.ventas.corte, m.ventas.rezago_dias) + c('ERP', m.erp && m.erp.corte, m.erp && m.erp.rezago_dias)
+    + `<span class="corte">Cortes distintos: no es conciliación del mismo día</span>`;
+  const av = [];
+  const pv = m.pendientes.filter(p => p.fuente === 'Ventas'); if (pv.length) av.push(`${pv.length} archivo(s) de ventas históricos solo en la nube: no afectan las ventanas de 30/90 días, pero limitan la fecha de última venta.`);
+  if (!m.ventas.completa90) av.push('La ventana de 90 días de ventas NO está completa: las medias de 90 días se muestran como incompletas.');
+  const a = $('#aviso'); a.hidden = !av.length; a.innerHTML = av.map(esc).join(' &nbsp;·&nbsp; ') + (av.length ? ' <span class="enlace" id="avFuentes">Ver fuentes</span>' : '');
+  const lk = $('#avFuentes'); if (lk) lk.onclick = () => ir('fuentes');
+}
+
+// ------------------------------------------------------------------ vistas
+function vResumen() {
+  const m = E.meta, it = E.items, P = E.P;
+  const suma = (f, g = () => true) => it.reduce((s, x) => s + (g(x) ? (f(x) || 0) : 0), 0);
+  const cuenta = (g) => it.filter(g).length;
+  const exist = suma(x => x.exist), disp = suma(x => x.q_disp);
+  const val = (g) => suma(x => x.valor, g);
+  const A = (k) => it.filter(x => x.alertas.includes(k));
+  const kpi = (cls, t, v, s, dest) => `<div class="kpi ${cls} ${dest ? 'clic' : ''}" ${dest ? `data-dest='${JSON.stringify(dest)}'` : ''}><span class="t">${t}</span><span class="v">${v}</span><span class="s">${s}</span></div>`;
+  const cw = `WMS ${fechaCorta(m.wms.corte)}`, cv = `ventas al ${fechaCorta(m.ventas.corte)}`, ce = m.erp ? `ERP ${fechaCorta(m.erp.corte)}` : 'sin ERP';
+  const agot = A('AGOT'), sinv = A('SINVTA'), sobre = A('SOBRE'), ant = A('ANTIG'), restr = A('RESTR'), clasif = A('CLASIF');
+  const prov = E.ventanaConfirmada ? '' : ' · provisional';
+  // concentración por área
+  const na = m.areas.length, porArea = Array.from({ length: na }, (_, i) => ({ t: m.areas[i], u: 0, ant: 0, nd: 0, sv: 0 }));
+  const ag = E.agUbic;
+  for (let u = 0; u < E.ubic.cod.length; u++) { if (!ag.u[u]) continue; const a = porArea[E.ubic.ar[u]]; a.u += ag.u[u]; a.ant += ag.ant[u]; a.sv += ag.sinVta[u]; a.nd += ag.cat[2][u] + ag.cat[3][u] + ag.cat[4][u] + ag.cat[5][u] + ag.cat[6][u]; }
+  const top = (k, c) => barras(porArea.filter(a => a[k] > 0).sort((p, q) => q[k] - p[k]).slice(0, 8).map(a => ({ t: a.t, v: a[k], c })), porArea.reduce((s, a) => s + a[k], 0));
+  const clases = ['M', 'F', 'P'].map(k => ({ k, n: cuenta(x => x.clase === k), u: suma(x => x.exist, x => x.clase === k), v: val(x => x.clase === k) }));
+  $('#v-resumen').innerHTML = `
+  <div class="kpis">
+    ${kpi('', 'Existencia física total', N(exist) + ' u', `${N(it.length)} artículos · ${N(m.wms.partidas)} partidas · ${cw}`)}
+    ${kpi('verde', 'Existencia disponible', N(disp) + ' u', `${N(100 * disp / exist, nf1)}% del total · ${m.config.estados_disponibles.length ? 'estados ' + m.config.estados_disponibles.join(', ') : 'no restringido'}, no recogido, área vendible · ${cw}`, { v: 'estados' })}
+    ${kpi('gris', 'No disponible', N(exist - disp) + ' u', `recogido, restringido, carga, por caducar, área no vendible · ${cw}`, { v: 'estados' })}
+    ${kpi('', 'Valor contable ERP', m.erp ? millones(val(() => true)) : 'Sin fuente', m.erp ? `artículos con existencia WMS; una vez por clave contable · ${ce} · moneda no identificada en la fuente` : 'No hay contable legible')}
+  </div>
+  <div class="kpis">
+    ${kpi('rojo', 'Riesgo de agotamiento', N(agot.length), `cobertura < ${P.umbralBaja} d · todos los artículos · ${cv} · valor ERP ${millones(agot.reduce((s, x) => s + (x.valor || 0), 0))}`, { v: 'acciones', alerta: 'AGOT' })}
+    ${kpi('ambar', 'Con existencia y sin venta observada', N(sinv.length), `≥ ${P.ventanaSinVenta} d sin venta${prov} · artículos con existencia · ${N(sinv.reduce((s, x) => s + x.exist, 0))} u · valor ERP ${millones(sinv.reduce((s, x) => s + (x.valor || 0), 0))}`, { v: 'acciones', alerta: 'SINVTA' })}
+    ${kpi('azul', 'Exceso de inventario', N(sobre.length), `cobertura > ${P.umbralSobre} d · exceso ${N(sobre.reduce((s, x) => s + (x.exceso || 0), 0))} u sobre ${P.diasObjetivo} d objetivo · ${cv}`, { v: 'acciones', alerta: 'SOBRE' })}
+    ${kpi('ambar', 'Stock antiguo', N(ant.length), `${N(ant.reduce((s, x) => s + x.qAnt, 0))} u con ≥ ${P.umbralAntig} d en inventario (por partida, no por artículo) · todos los universos · ${cw}`, { v: 'antiguedad' })}
+    ${kpi('violeta', 'Restringido / no disponible', N(restr.length), `${N(restr.reduce((s, x) => s + x.noDisp - x.q_recog, 0))} u (sin contar recogido) · ${cw}`, { v: 'acciones', alerta: 'RESTR' })}
+    ${kpi('rojo', 'Vencimiento', N(E.meta.calidad.caducidad.unidades_vencidas_al_corte) + ' u vencidas', `${N(E.meta.calidad.caducidad.unidades_con_fecha)} u en ${N(E.meta.calidad.caducidad.partidas_con_fecha)} partidas tienen fecha de caducidad válida · ${N(E.meta.calidad.caducidad.unidades_a_validar)} u con caducidad igual a la recepción quedan “a validar” · ${cw}`, { v: 'antiguedad', solo: 'cad' })}
+    ${kpi('violeta', 'Pendiente de clasificación', N(clasif.length), `artículos sin coincidencia en el contable · ${N(clasif.reduce((s, x) => s + x.exist, 0))} u`, { v: 'acciones', alerta: 'CLASIF' })}
+  </div>
+  <div class="dos">
+    <div class="tarjeta"><h2>Demanda bruta diaria · últimos 90 días</h2>
+      <div class="nota-mini">Universo: artículos ${m.unidad_negocio} con existencia en WMS. Ventana ${fechaCorta(m.ventas.ventanas.v90[0])} – ${fechaCorta(m.ventas.ventanas.v90[1])} (corte de ventas, no la fecha de hoy; rezago ${m.ventas.rezago_dias} d). Días sin venta cuentan como cero.</div>
+      ${lineaSvg(m.serie_global_90d)}</div>
+    <div class="tarjeta"><h2>Universo comercial (indicador ERP)</h2>
+      <table class="tabla"><thead><tr><th>Universo</th><th class="num">Artículos</th><th class="num">Existencia (u)</th><th class="num">Valor ERP</th><th>Ventas</th></tr></thead><tbody>
+      ${clases.map(c => `<tr><td><span class="etq ${c.k}">${CLASES[c.k]}</span></td><td class="num">${N(c.n)}</td><td class="num">${N(c.u)}</td><td class="num">${millones(c.v)}</td><td>${c.k === 'M' ? 'Cubiertas por los archivos' : c.k === 'F' ? 'Sin fuente de ventas' : 'No evaluable'}</td></tr>`).join('')}</tbody></table>
+      <div class="nota">${esc(m.clasificacion.regla)}</div></div>
+  </div>
+  <div class="dos">
+    <div class="tarjeta"><h2>Dónde se concentra el stock antiguo (≥ ${P.umbralAntig} d)</h2>${top('ant', '#b08968')}</div>
+    <div class="tarjeta"><h2>Dónde se concentra lo no disponible</h2><div class="nota-mini">Restringido, carga, por caducar, área no vendible u otros (sin recogido).</div>${top('nd', '#9c36b5')}</div>
+    <div class="tarjeta"><h2>Dónde está el stock sin venta observada</h2>${top('sv', '#e67700')}</div>
+    <div class="tarjeta"><h2>Existencia por área</h2>${top('u')}</div>
+  </div>`;
+  $('#v-resumen').querySelectorAll('.kpi.clic').forEach(k => k.onclick = () => { const d = JSON.parse(k.dataset.dest); if (d.alerta) E.filtros.acciones.alerta = d.alerta; if (d.solo) E.filtros.antig.solo = d.solo; ir(d.v); });
+}
+
+function opcionesArea() { return E.meta.areas.map((a, i) => `<option value="${i}">${esc(a)}</option>`).join(''); }
+
+function vAcciones() {
+  const F = E.filtros.acciones, v = $('#v-acciones');
+  v.innerHTML = `<div class="filtros">
+    <label>Alerta<select id="aAlerta"><option value="">Todas las alertas</option>${Object.entries(ALERTAS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}<option value="NINGUNA">Sin alerta</option></select></label>
+    
+    <label>Área<select id="aArea"><option value="">Todas</option>${opcionesArea()}</select></label>
+    <label>Buscar<input id="aTexto" type="search" placeholder="Artículo o descripción"></label>
+    <label>Priorizar por<select id="aOrden"><option value="crit">Criticidad</option><option value="valor">Valor ERP</option><option value="exist">Unidades</option><option value="emax">Antigüedad</option></select></label>
+  </div>
+  <div class="nota-mini" style="margin-bottom:8px">Cada fila explica su razón. La criticidad es un orden de trabajo (0–100) calculado con los parámetros vigentes, no una política. “Valor ERP art.” es el valor contable del artículo completo al corte ERP ${E.meta.erp ? fechaCorta(E.meta.erp.corte) : '—'}; no se reparte por ubicación.</div>
+  <div id="aTabla"></div>`;
+  $('#aAlerta').value = F.alerta; $('#aArea').value = F.area; $('#aTexto').value = F.texto; $('#aOrden').value = F.orden;
+  const pintar = () => {
+    const t = F.texto.trim().toLowerCase();
+    const filas = E.items.filter(it => (!F.alerta || (F.alerta === 'NINGUNA' ? !it.alertas.length : it.alertas.includes(F.alerta))) && (!F.clase || it.clase === F.clase) && (F.area === '' || it.areas.has(+F.area)) && (!t || it.buscable.includes(t)));
+    tabla($('#aTabla'), { cols: ['sku', 'desc', 'clase', 'alertas', 'accion', 'razon', 'exist', 'disp', 'cob', 'emax', 'valor', 'crit'], filas, orden: F.orden, nombre: 'cola_acciones' });
+  };
+  for (const [id, k] of [['aAlerta', 'alerta'], ['aArea', 'area'], ['aOrden', 'orden']]) $('#' + id).onchange = e => { F[k] = e.target.value; pintar(); };
+  $('#aTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vAcciones.t); vAcciones.t = setTimeout(pintar, 200); };
+  pintar();
+}
+
+function vDemanda() {
+  const F = E.filtros.demanda, m = E.meta, V = m.ventas, v = $('#v-demanda'), P = E.P;
+  const M = E.items.filter(x => x.clase === 'M');
+  const rangos = [['Sin disponible y con demanda', x => x.media > 0 && x.q_disp === 0, '#c92a2a'], [`< ${P.umbralBaja} d`, x => x.media > 0 && x.q_disp > 0 && x.cob < P.umbralBaja, '#e8590c'], [`${P.umbralBaja}–${P.diasObjetivo} d`, x => x.media > 0 && x.cob >= P.umbralBaja && x.cob <= P.diasObjetivo, '#2b8a3e'],
+    [`${P.diasObjetivo}–${P.umbralSobre} d`, x => x.media > 0 && x.cob > P.diasObjetivo && x.cob <= P.umbralSobre, '#74b816'], [`> ${P.umbralSobre} d`, x => x.media > 0 && x.cob > P.umbralSobre, '#1864ab'], ['Sin demanda en la ventana', x => x.media === 0, '#868e96']];
+  v.innerHTML = `<div class="dos"><div class="tarjeta"><h2>Cobertura = disponible WMS ÷ ${P.baseMedia === '90' ? 'media diaria 90 d' : 'media diaria 30 d'}</h2>
+    <div class="nota-mini">Artículos (${N(M.length)} artículos con existencia). Disponible al ${fechaCorta(m.wms.corte)}; demanda al ${fechaCorta(V.corte)} (cortes distintos).</div>
+    ${barras(rangos.map(([t, f, c]) => ({ t, v: M.filter(f).length, c })), M.length)}</div>
+    <div class="tarjeta"><h2>Ventanas y reglas</h2><div class="pares">
+      <div><span>Demanda 30 d</span>${fechaCorta(V.ventanas.v30[0])} – ${fechaCorta(V.ventanas.v30[1])} ${V.completa30 ? '' : '<span class="etq prov">incompleta</span>'}</div>
+      <div><span>30 d anteriores</span>${fechaCorta(V.ventanas.vprev30[0])} – ${fechaCorta(V.ventanas.vprev30[1])} ${V.completa_prev30 ? '' : '<span class="etq prov">incompleta</span>'}</div>
+      <div><span>Demanda 90 d</span>${fechaCorta(V.ventanas.v90[0])} – ${fechaCorta(V.ventanas.v90[1])} ${V.completa90 ? '' : '<span class="etq prov">incompleta</span>'}</div>
+      <div><span>Rezago de ventas</span>${V.rezago_dias} días respecto a hoy</div></div>
+      <div class="nota">${esc(V.regla_demanda)} Media diaria = unidades de la ventana ÷ días calendario (30 o 90), con días sin venta en cero.</div></div></div>
+  <div class="filtros"><label>Buscar<input id="dTexto" type="search" placeholder="Artículo o descripción"></label>
+    <label>Mostrar<select id="dEstado"><option value="">Todos los artículos</option><option value="AGOT">Riesgo de agotamiento</option><option value="SOBRE">Exceso</option><option value="SINVTA">Sin venta observada</option></select></label></div><div id="dTabla"></div>`;
+  $('#dTexto').value = F.texto; $('#dEstado').value = F.estado;
+  const pintar = () => { const t = F.texto.trim().toLowerCase();
+    const filas = E.items.filter(it => (F.estado === 'F' ? it.clase === 'F' : it.clase === 'M' && (!F.estado || it.alertas.includes(F.estado))) && (!t || it.buscable.includes(t)));
+    tabla($('#dTabla'), { cols: ['sku', 'desc', 'exist', 'disp', 'v30', 'v90', 'm30', 'm90', 'tend', 'cob', 'dinv', 'exceso', 'ult', 'dsv', 'alertas'], filas, orden: F.estado === 'SOBRE' ? 'exceso' : 'v90', nombre: 'demanda_cobertura' }); };
+  $('#dEstado').onchange = e => { F.estado = e.target.value; pintar(); };
+  $('#dTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vDemanda.t); vDemanda.t = setTimeout(pintar, 200); };
+  pintar();
+}
+
+function vAntiguedad() {
+  const F = E.filtros.antig, m = E.meta, q = m.calidad.fechas, P = E.P, it = E.items, v = $('#v-antiguedad');
+  const tot = it.reduce((s, x) => s + x.exist, 0);
+  const colores = ['#2b8a3e', '#94d82d', '#fab005', '#e8590c', '#c92a2a'];
+  const rg = m.rangos_edad.map((t, i) => ({ t: t + ' días', v: it.reduce((s, x) => s + x['r' + i], 0), c: colores[i] }));
+  rg.push({ t: 'Sin fecha válida', v: it.reduce((s, x) => s + x.q_sin_fecha, 0), c: '#adb5bd' });
+  v.innerHTML = `<div class="dos"><div class="tarjeta"><h2>Antigüedad de las existencias (unidades por rango)</h2>
+    <div class="nota-mini">Edad de cada partida al corte WMS ${fechaCorta(m.wms.corte)}.</div>${barras(rg, tot)}</div>
+    <div class="tarjeta"><h2>Cómo se mide</h2>
+      <div class="nota"><b>A. Tiempo sin venta</b> = días desde la última venta observada (pestaña Demanda). <b>B. Antigüedad de existencias</b> = edad de las partidas que siguen en inventario (esta pestaña). Son medidas distintas.</div>
+      <div class="pares"><div><span>Partidas con fecha de recepción</span>${N(q.usan_recepcion)}</div><div><span>Usan FIFO como alternativa</span>${N(q.usan_fifo_alternativa)}</div>
+      <div><span>Sin fecha válida</span>${N(q.sin_fecha_valida)} (${N(q.unidades_sin_fecha_valida)} u)</div><div><span>Recepción ausente</span>${N(q.recepcion_ausente)}</div>
+      <div><span>Recepción futura</span>${N(q.recepcion_futura)}</div><div><span>FIFO futura (descartada)</span>${N(q.fifo_futura)}</div></div>
+      <div class="nota-mini">La recepción no equivale a fabricación. Una partida antigua no convierte en antiguo a todo el artículo: “U. antiguas” suma solo las partidas con ≥ ${P.umbralAntig} d.</div></div></div>
+  <div class="filtros"><label>Buscar<input id="nTexto" type="search" placeholder="Artículo o descripción"></label>
+    <label>Mostrar<select id="nSolo"><option value="ant">Con unidades antiguas (≥ ${P.umbralAntig} d)</option><option value="todos">Todos los artículos</option><option value="sf">Con unidades sin fecha válida</option><option value="cad">Con fecha de caducidad (vencimiento)</option></select></label></div><div id="nTabla"></div>`;
+  $('#nTexto').value = F.texto; $('#nSolo').value = F.solo;
+  const pintar = () => { const t = F.texto.trim().toLowerCase();
+    const filas = it.filter(x => (F.solo === 'todos' || (F.solo === 'ant' ? x.qAnt > 0 : F.solo === 'cad' ? x.q_cad > 0 : x.q_sin_fecha > 0)) && (!t || x.buscable.includes(t)));
+    if (F.solo === 'cad') tabla($('#nTabla'), { cols: ['sku', 'desc', 'clase', 'exist', 'qcad', 'qvenc', 'vmin', 'emax', 'movmin', 'valor'], filas, orden: 'vmin', desc: false, nombre: 'vencimiento' });
+    else tabla($('#nTabla'), { cols: ['sku', 'desc', 'clase', 'exist', 'qant', 'emax', 'emin', 'eprom', 'r0', 'r1', 'r2', 'r3', 'r4', 'sfecha', 'dsv', 'movmin', 'valor'], filas, orden: 'qant', nombre: 'antiguedad' }); };
+  $('#nSolo').onchange = e => { F.solo = e.target.value; pintar(); };
+  $('#nTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vAntiguedad.t); vAntiguedad.t = setTimeout(pintar, 200); };
+  pintar();
+}
+
+function vEstados() {
+  const F = E.filtros.estados, m = E.meta, v = $('#v-estados'), it = E.items;
+  const cats = [['q_disp', 'Disponible', '#2b8a3e'], ['q_recog', 'Recogido / comprometido', '#1864ab'], ['q_rest', 'Restringido', '#c92a2a'], ['q_carga', 'Carga', '#6741d9'], ['q_caduc', 'Próximo a caducar', '#e8590c'], ['q_novend', 'Disponible en área no vendible', '#8d6e63'], ['q_otro', 'Otro estado', '#868e96']];
+  const tot = it.reduce((s, x) => s + x.exist, 0);
+  v.innerHTML = `<div class="dos"><div class="tarjeta"><h2>Existencia por categoría de disponibilidad</h2><div class="nota-mini">Corte WMS ${fechaCorta(m.wms.corte)} · ${N(tot)} u totales. Solo “Disponible” entra en la cobertura.</div>
+    ${barras(cats.map(([k, t, c]) => ({ t, v: it.reduce((s, x) => s + x[k], 0), c })), tot)}</div>
+    <div class="tarjeta"><h2>Estados del WMS y cómo se interpretan</h2><table class="tabla"><thead><tr><th>Estado WMS</th><th>Categoría</th><th class="num">Partidas</th><th class="num">Unidades</th></tr></thead><tbody>
+    ${m.calidad.estados.sort((a, b) => b.unidades - a.unidades).map(e => `<tr><td>${esc(e.estado)}</td><td>${esc(e.categoria)}</td><td class="num">${N(e.partidas)}</td><td class="num">${N(e.unidades)}</td></tr>`).join('')}</tbody></table>
+    <div class="nota">Disponible = estado ${m.config.estados_disponibles.join(', ')}, sin marca de “inventario recogido” y fuera de áreas no vendibles (${m.config.areas_no_vendibles.join(', ')}). “En retención” acompaña casi siempre a RS. ${m.calidad.estados_no_interpretados.length ? 'Estados no interpretados: ' + esc(m.calidad.estados_no_interpretados.join(', ')) : 'No hay estados sin interpretar.'}</div></div></div>
+  <div class="filtros"><label>Mostrar artículos con<select id="eCat"><option value="nodisp">Cualquier no disponible (sin recogido)</option><option value="q_rest">Restringido</option><option value="q_carga">Carga</option><option value="q_caduc">Próximo a caducar</option><option value="q_novend">Área no vendible</option><option value="q_recog">Recogido / comprometido</option><option value="todos">Todos</option></select></label>
+    <label>Buscar<input id="eTexto" type="search" placeholder="Artículo o descripción"></label></div><div id="eTabla"></div>`;
+  $('#eCat').value = F.cat; $('#eTexto').value = F.texto;
+  const pintar = () => { const t = F.texto.trim().toLowerCase();
+    const filas = it.filter(x => (F.cat === 'todos' || (F.cat === 'nodisp' ? x.noDisp - x.q_recog > 0 : x[F.cat] > 0)) && (!t || x.buscable.includes(t)));
+    tabla($('#eTabla'), { cols: ['sku', 'desc', 'clase', 'exist', 'disp', 'recog', 'rest', 'carga', 'caduc', 'novend', 'nubic', 'emax', 'valor'], filas, orden: F.cat.startsWith('q_') ? F.cat.slice(2) : 'nodisp', nombre: 'inventario_estado' }); };
+  COLS.nodisp.v = x => x.noDisp;
+  $('#eCat').onchange = e => { F.cat = e.target.value; pintar(); };
+  $('#eTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vEstados.t); vEstados.t = setTimeout(pintar, 200); };
+  pintar();
+}
+
+
+// ------------------------------------------------------------------ slotting: calidad, cobertura y tareas
+const fmtU = (u) => { if (u == null) return '—'; const c = E.ubic.cod[u]; return /^\d{10}$/.test(c) ? `${c.slice(0, 2)}-${c.slice(2, 4)}-${c.slice(4, 6)}-${c.slice(6, 8)}-${c.slice(8, 10)}` : c; };
+const dD = (v) => v == null ? '—' : (v < 10 ? N(v, nf1) : N(v)) + ' d';
+const medH = (m) => `<span class="med m${m || 0}">${NOM_MED[m || 0]}</span>`;
+const cobH = (v) => v == null ? '<span class="sf">—</span>' : `<span class="cob k${claseCob(v, E.P)}">${dD(v)}</span>`;
+const enlU = (u) => u == null ? '—' : `<span class="enlace" data-ub="${esc(E.ubic.cod[u])}">${fmtU(u)}</span>`;
+/** Calidad del slotting (necesita las medallas del plano). null si el plano aún no está listo. */
+export function calidad() {
+  const cal = E.mapa && E.mapa.st.cal; if (!cal) return null;
+  if (!E.calidad || E.calidad.cal !== cal || E.calidad.slot !== E.slot) { E.calidad = calidadSlotting(E, E.slot, (u) => cal.res.get(u), E.P); E.calidad.cal = cal; E.calidad.slot = E.slot; }
+  return E.calidad;
+}
+function fraseTarea(t, html = true) {
+  const U = html ? enlU : fmtU, M = (m) => NOM_MED[m || 0].toLowerCase(), n = t.nota ? ' ' + t.nota : '';
+  switch (t.tipo) {
+    case 'RESURTIR': return `Bajar ${N(t.q)} u de la reserva ${U(t.de)} a la posición ${U(t.a)}. Hoy alcanza para ${dD(t.hoy)}; queda con ${dD(t.hoyDesp)}.${t.cobAntes != null && t.cobAntes < E.P.diasCaraMin ? ' La posición es pequeña: ni llena aguanta el mínimo.' : ''}`;
+    case 'A_ORO': return t.a == null ? `Está en ${U(t.de)} (${M(t.medAntes)}).${n}` : t.swap ? `Intercambiar ${U(t.de)} (${M(t.medAntes)}) con ${U(t.a)} (oro), que hoy tiene un artículo C o sin venta.${n}` : `Mover ${N(t.q)} u de ${U(t.de)} (${M(t.medAntes)}) a ${U(t.a)} (${M(t.medDesp)}, vacía).${n}`;
+    case 'AMPLIAR': return t.a == null ? `Posición ${U(t.de)}: caben ${N(t.capAntes)} u y se venden ${N(t.media, nf1)} al día.${n}` : `Mover de ${U(t.de)} a ${U(t.a)} (${M(t.medDesp)}, vacía): la capacidad pasa de ${N(t.capAntes)} a ${N(t.capDesp)} u.${n}`;
+    case 'ASIGNAR': return t.a == null ? `Solo está en la reserva ${U(t.de)}.${n}` : `Bajar ${N(t.q)} u de la reserva ${U(t.de)} a ${U(t.a)} (${M(t.medDesp)}, vacía).${n}`;
+    case 'SIN_RESPALDO': return `Quedan ${N(t.q)} u en picking (${U(t.de)}), para ${dD(t.hoy)}, y no hay stock en reserva.`;
+    default: return t.a == null ? `${N(t.q)} u en ${U(t.de)} (oro).${n}` : `Mover ${N(t.q)} u de ${U(t.de)} (oro) a ${U(t.a)} (bronce, vacía).${n}`;
+  }
+}
+const enlazarUbic = (raiz) => raiz.querySelectorAll('[data-ub]').forEach(a => a.onclick = (e) => { e.stopPropagation(); $('#cajon').hidden = true; ir('mapa'); E.mapa.irAUbic(a.dataset.ub); });
+
+async function vSlotting() {
+  const v = $('#v-slotting');
+  if (!E.mapa.st.cal) { v.innerHTML = '<div class="tarjeta">Calculando las medallas del plano…</div>'; await E.mapa.asegurarModelo(); if (E.vista !== 'slotting') return; }
+  if (E.slot.fmt !== firmaFormato()) recalcular();   // el slotting se calculó antes de leer el formato de códigos de la bodega
+  const Q = calidad(), S = E.slot, P = E.P, k = S.kpi, c = k.cob, T = Q.total, m = E.meta;
+  const F = E.filtros.tareas || (E.filtros.tareas = { tipo: '', area: '', zona: '', texto: '', ver: 'az', lim: 100 });
+  const pct = (a, b) => b ? N(100 * a / b, nf1) + ' %' : '—';
+  const num = (id, t, paso) => `<label>${t}<input type="number" id="sq_${id}" value="${P[id]}" step="${paso}" min="0" style="width:84px"></label>`;
+  const filas = F.ver === 'a' ? Q.porArea : F.ver === 'z' ? Q.porZona : Q.grupos;
+  const nomA = (a) => a === 'MD' ? 'Modulas' : a === 'Otras' ? 'Sin plano (PTL, tránsito)' : a === 'Todas' ? 'Todas' : 'Área ' + a;
+  const filaG = (g, tot) => `<tr class="${tot ? 'total' : 'clic'}" data-ga="${esc(g.area)}" data-gz="${esc(g.zona)}"><td>${tot ? '<b>CEDI</b>' : esc(nomA(g.area))}</td><td>${esc(g.zona)}</td>
+    <td>${g.score == null ? '<span class="sf">Sin ventas</span>' : `${medH(g.medalla)} <b>${N(g.score)}</b>`}</td>
+    <td class="num">${N(g.con)} / ${N(g.def)}</td><td class="num">${N(g.med[1])}</td><td class="num">${pct(g.oroA, g.oroCon)}</td><td class="num">${pct(g.oroCS, g.oroCon)}</td><td class="num">${N(g.oroVac)}</td>
+    <td class="num">${pct(g.lAm[1], g.lA)}</td><td class="num">${pct(g.lAm[2], g.lA)}</td><td class="num">${pct(g.lAm[3] + g.lAm[0], g.lA)}</td>
+    <td class="num">${cobH(g.cobMed)}</td><td class="num">${g.bajo ? `<b style="color:#c92a2a">${N(g.bajo)}</b>` : '0'}${g.crit ? ` <span class="nota-mini">(${N(g.crit)} &lt; 1 d)</span>` : ''}</td><td class="num">${N(g.resurt, nf1)}</td><td class="num">${N(g.tareas)}</td></tr>`;
+  if (E.ondas === undefined) { E.ondas = await fetch('/api/ondas').then(r => r.json()).catch(() => null); if (E.vista !== 'slotting') return; }
+  const sobra = P.capResurt > 0 ? c.resurt - P.capResurt : null, Ah = ahorroSlotting(E, S, Q, P), km = (m) => N(m / 1000, nf1) + ' km';
+  const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(E, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P) : null;
+  v.innerHTML = `
+  <div class="tarjeta"><h2>Slotting · calidad, cobertura de las posiciones y tareas</h2>
+    <div class="nota-mini">Meta: <b>las ubicaciones oro con los artículos A</b> (los que más líneas de pedido generan) y <b>cada posición de picking con tamaño para aguantar al menos ${P.diasCaraMin} días</b> de venta sin resurtir.
+    <b>Cobertura de la posición</b> = unidades que caben (volumen de la ubicación × ${P.aprovecha} % ÷ volumen unitario del ERP; nunca menos de lo que ya tiene guardado) ÷ venta diaria de 90 d. Si el artículo tiene varias caras, se suman.
+    Existencias al ${fechaCorta(m.wms.corte)} · ventas al ${fechaCorta(m.ventas.corte)}. Las medallas salen del plano del Gemelo 3D (cercanía ${E.mapa.st.cal && E.mapa.st.cal.origen === 'destello' ? 'a la zona de destelle' : 'a los muelles'} y ergonomía, cada área por separado).</div>
+    <div class="filtros" style="margin-top:8px">${num('diasCaraMin', 'Cobertura mínima (días)', 1)}${num('diasCaraMax', 'Cobertura máxima (días)', 5)}${num('aprovecha', 'Volumen aprovechable (%)', 5)}${num('capResurt', 'Resurtidos que alcanzo a hacer al día', 10)}${num('velPick', 'Velocidad caminando (m/s)', 0.1)}${num('minResurt', 'Minutos por resurtido', 1)}<button id="sqAplicar">Recalcular</button></div></div>
+  <div class="kpis">
+    <div class="kpi ${T.medalla === 1 ? 'verde' : T.medalla === 2 ? 'gris' : 'ambar'}"><span class="t">Calidad del slotting · CEDI</span><span class="v">${N(T.score)} / 100 ${medH(T.medalla)}</span><span class="s">50 % A en oro (plata vale la mitad) · 25 % oro sin C ni sin venta · 25 % posiciones de A y B que aguantan el mínimo</span></div>
+    <div class="kpi verde"><span class="t">Líneas de artículos A que salen de oro</span><span class="v">${pct(T.lAm[1], T.lA)}</span><span class="s">plata ${pct(T.lAm[2], T.lA)} · bronce o sin calificar ${pct(T.lAm[3] + T.lAm[0], T.lA)}</span></div>
+    <div class="kpi ambar"><span class="t">Ubicaciones oro ocupadas por C o sin venta</span><span class="v">${pct(T.oroCS, T.oroCon)}</span><span class="s">${N(T.oroCS)} de ${N(T.oroCon)} oro con stock · con A: ${pct(T.oroA, T.oroCon)} · oro vacías: ${N(T.oroVac)}</span></div>
+    <div class="kpi rojo"><span class="t">Posiciones que no aguantan ${P.diasCaraMin} días</span><span class="v">${N(c.bajo)}</span><span class="s">${N(c.crit)} no aguantan ni 1 día · de ${N(c.n)} posiciones con venta y capacidad medible · mediana ${dD(c.mediana)}</span></div>
+    <div class="kpi ${sobra > 0 ? 'rojo' : 'azul'}"><span class="t">Resurtidos de picking al día (estimado)</span><span class="v">${N(c.resurt)}</span><span class="s">${P.capResurt > 0 ? (sobra > 0 ? `<b style="color:#c92a2a">${N(sobra)} más de los ${N(P.capResurt)} que alcanza la operación</b>` : `dentro de los ${N(P.capResurt)} que alcanza la operación`) : 'escriba arriba cuántos alcanza a hacer la operación para compararlo'} · con las posiciones como están hoy</span></div>
+    <div class="kpi violeta"><span class="t">Cobertura general del CEDI</span><span class="v">${dD(c.diasPick + c.diasRes)}</span><span class="s">picking ${dD(c.diasPick)} · reserva ${dD(c.diasRes)} · unidades de artículos con venta ÷ ${N(c.ventaDia)} u vendidas al día</span></div>
+  </div>
+  <div class="tarjeta"><h2>Ahorro estimado si se ejecutan las tareas de reubicación · picking por ondas</h2>
+    ${!Ao ? '<div class="nota-mini">Sin ventas diarias para armar las ondas.</div>' : Ao.sinDestello ? '<div class="nota-mini">Falta indicar las zonas de destelle y empaque: Mapa 3D → Distribución física → "Zonas de destelle y empaque".</div>' : `
+    <div class="kpis">
+      <div class="kpi verde"><span class="t">Menos distancia por visita al destello</span><span class="v">${Ao.pctVis == null ? '—' : N(Ao.pctVis, nf1) + ' %'}</span><span class="s">${N(Ao.mVisHoy, nf1)} → ${N(Ao.mVisDesp, nf1)} m en promedio de la ubicación a su destello · ${N(Ao.visitas / Ao.dias, nf0)} visitas al día</span></div>
+      <div class="kpi ambar"><span class="t">Visitas fuera de la zona dorada</span><span class="v">${pct(Ao.ergoHoy, Ao.visitas)} → ${pct(Ao.ergoDesp, Ao.visitas)}</span><span class="s">${N(Ao.ergoHoy / Ao.dias, nf0)} → ${N(Ao.ergoDesp / Ao.dias, nf0)} al día requieren equipo, agacharse o estirarse · desde reserva ${N(Ao.resHoy / Ao.dias, nf0)} → ${N(Ao.resDesp / Ao.dias, nf0)}</span></div>
+      <div class="kpi violeta"><span class="t">Horas de resurtido que se ahorran</span><span class="v">${N(Ah.ahorroResHMes, nf1)} h / mes</span><span class="s">${N(Ah.resDia, nf1)} resurtidos menos al día (posiciones más grandes) × ${N(P.minResurt)} min</span></div>
+    </div>
+    <table class="tabla"><thead><tr><th>Zona de destelle</th><th>Entre áreas</th><th class="num">Artículos</th><th class="num">Visitas / día</th><th class="num">m por visita hoy</th><th class="num">Después</th><th class="num">Ahorro</th></tr></thead><tbody>
+      ${Ao.zonas.map(z => `<tr><td>${esc(z.nombre)}${(z.palabras || []).length ? `<br><span class="nota-mini">${esc(z.palabras.join(', '))}</span>` : ''}</td><td>${esc((z.areas || []).join(' y '))}${z.faltan.length ? ` <span class="nota-mini" style="color:#c92a2a">(no está en el plano: ${esc(z.faltan.join(', '))})</span>` : ''}</td>
+        <td class="num">${N(z.arts)}</td><td class="num">${N(z.visitas / Ao.dias, nf0)}</td><td class="num">${z.visitas ? N(z.dHoy / z.visitas, nf1) : '—'}</td><td class="num">${z.visitas ? N(z.dDesp / z.visitas, nf1) : '—'}</td><td class="num">${pct(z.dHoy - z.dDesp, z.dHoy)}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="nota-mini">Cada día con venta (${N(Ao.dias)} días, ${esc(Ao.desde)} a ${esc(Ao.hasta)}) es una onda: un artículo se visita una sola vez por onda aunque lo pidan muchos clientes, en su ubicación principal (la cara de picking con más unidades; sin cara, la reserva).
+    La onda se recoge en varios viajes de carro que salen del destelle y vuelven a él, así que el recorrido baja en la medida en que las visitas quedan más cerca del destello. Distancia de cada ubicación: en ángulo recto desde el punto medio entre las áreas del destelle que atiende su área; el mezanine suma su escalera.
+    "Después" aplica las ${N(Ah.nTareas)} tareas con destino (A a oro, ampliar, asignar picking, liberar oro, con el intercambio del C). Base: ${N(Ao.visitas)} visitas en 90 d; fuera ${N(Ao.sinPlano)} sin ubicación en el plano (PTL, tránsito) y ${N(Ao.sinZona)} sin zona de destelle.
+    <b>Cómo leerlo:</b> el % no depende de la capacidad del carro ni de la productividad; pasarlo a horas exige saber cuántos artículos lleva un carro por viaje. Las medallas se miden hacia el destello que atiende cada área (el de lo que más se pide en ella). No incluye el tiempo de tomar cada artículo (la zona dorada lo baja, pero falta medirlo), ni el de ejecutar los traslados. Las zonas de destelle se cambian en Mapa 3D → Distribución física.</div>`}</div>
+  <div class="tarjeta"><h2>Calidad del slotting por área y tipo de zona</h2>
+    <div class="filtros"><label>Ver por<select id="sqVer"><option value="az">Área y tipo de zona</option><option value="a">Área</option><option value="z">Tipo de zona</option></select></label><span class="nota-mini">Clic en una fila para ver sus tareas.</span></div>
+    <div class="envoltura-tabla"><table class="tabla compacta"><thead><tr><th rowspan="2">Área</th><th rowspan="2">Tipo de zona</th><th rowspan="2">Calificación</th><th rowspan="2" class="num">Con stock / definidas</th><th colspan="4" class="thg">Ubicaciones oro</th><th colspan="3" class="thg">Líneas de artículos A que salen de</th><th colspan="3" class="thg">Cobertura de las posiciones</th><th rowspan="2" class="num">Tareas</th></tr>
+      <tr><th class="num">Oro</th><th class="num">con A</th><th class="num">con C / sin venta</th><th class="num">vacías</th><th class="num">oro</th><th class="num">plata</th><th class="num">bronce</th><th class="num">mediana</th><th class="num">bajo el mínimo</th><th class="num">resurtidos / día</th></tr></thead>
+      <tbody>${filas.map(g => filaG(g)).join('')}${filaG(T, true)}</tbody></table></div>
+    <div class="nota-mini">“Sin ventas”: área sin salidas o vacía, no se puede calificar. Oro ≥ 75 puntos, plata ≥ 50, bronce por debajo. La cobertura es con la posición llena, no con lo que tiene hoy.</div></div>
+  <div class="tarjeta"><h2>Tareas · qué mover, de dónde y a dónde</h2>
+    <div class="kpis mini">${Object.entries(TAREAS).map(([t, [nom, por]]) => `<div class="kpi clic ${F.tipo === t ? 'sel' : ''}" data-tt="${t}" title="${esc(por)}"><span class="t">${nom}</span><span class="v">${N(Q.porTipo[t])}</span></div>`).join('')}</div>
+    <div class="filtros"><label>Tarea<select id="sqTipo"><option value="">Todas (${N(Q.tareas.length)})</option>${Object.entries(TAREAS).map(([t, [nom]]) => `<option value="${t}">${nom}</option>`).join('')}</select></label>
+      <label>Área<select id="sqArea"><option value="">Todas</option>${Q.porArea.map(g => `<option value="${esc(g.area)}">${esc(nomA(g.area))}</option>`).join('')}</select></label>
+      <label>Tipo de zona<select id="sqZona"><option value="">Todas</option>${Q.porZona.map(g => `<option>${esc(g.zona)}</option>`).join('')}</select></label>
+      <label>Buscar<input id="sqTexto" type="search" placeholder="Artículo, descripción o ubicación"></label></div>
+    <div id="sqTabla"></div>
+    <div class="nota-mini">El destino es la ubicación vacía más cercana ${E.mapa.st.cal && E.mapa.st.cal.origen === 'destello' ? 'a la zona de destelle' : 'a los muelles'}, en la misma área, donde el artículo cabe (lo pesado no sube; una Modula solo se cambia por otra bandeja de Modula). Cada destino se propone una sola vez. No se revisa el tipo de acceso ni la familia del área: valide en piso antes de mover.</div></div>
+  <h2 class="separador">Detalle por artículo, ABC y tipo de estiba</h2><div id="spDetalle"></div>`;
+  $('#sqVer').value = F.ver; $('#sqTipo').value = F.tipo; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; $('#sqTexto').value = F.texto;
+  const pintar = () => {
+    const tx = F.texto.trim().toLowerCase(), cod = (u) => u == null ? '' : E.ubic.cod[u].toLowerCase();
+    const L = Q.tareas.filter(t => (!F.tipo || t.tipo === F.tipo) && (!F.area || t.area === F.area) && (!F.zona || t.zona === F.zona) && (!tx || E.items[t.i].buscable.includes(tx) || cod(t.de).includes(tx) || cod(t.a).includes(tx)));
+    const vis = L.slice(0, F.lim);
+    $('#sqTabla').innerHTML = `<div class="envoltura-tabla" style="max-height:70vh"><table class="tabla compacta"><thead><tr><th class="num">#</th><th>Tarea</th><th>Artículo</th><th class="num">Líneas 90 d</th><th class="num">Venta / día</th><th>Qué hacer</th><th class="num">Posición llena aguanta</th><th class="num">Queda en</th><th class="num">Resurtidos / día</th><th>Reserva con más inventario</th></tr></thead><tbody>
+      ${vis.map(t => { const it = E.items[t.i]; return `<tr class="clic" data-i="${t.i}"><td class="num">${t.n}</td><td><span class="etq t${t.tipo}">${TAREAS[t.tipo][0]}</span></td><td><b>${esc(it.sku)}</b> <span class="etq abc${t.abc}">${t.abc === 'S' ? 'Sin venta' : t.abc}</span><br><span class="nota-mini">${esc((it.desc || '').slice(0, 46))}</span></td><td class="num">${N(t.l90)}</td><td class="num">${t.media > 0 ? N(t.media, nf1) : '—'}</td>
+        <td style="min-width:300px">${fraseTarea(t)}</td><td class="num">${cobH(t.cobAntes)}</td><td class="num">${t.cobDesp != null && t.cobDesp !== t.cobAntes ? cobH(t.cobDesp) : '<span class="sf">igual</span>'}</td><td class="num">${t.resAntes == null ? '—' : N(t.resAntes, nf1)}${t.resDesp != null && Math.abs(t.resDesp - t.resAntes) > 0.05 ? ' → ' + N(t.resDesp, nf1) : ''}</td>
+        <td>${t.resU == null ? '<span class="sf">Sin stock en reserva</span>' : `${enlU(t.resU)}<br><span class="nota-mini">${N(t.resQ)} u</span>`}</td></tr>`; }).join('') || '<tr><td colspan="10" class="vacio">Sin tareas con este filtro</td></tr>'}</tbody></table></div>
+      <div class="pie-tabla"><span>${N(vis.length)} de ${N(L.length)} tareas, en orden de prioridad${L.length > F.lim ? ' · <span class="enlace" id="sqMas">mostrar 300 más</span>' : ''}</span><button id="sqExp">Exportar las ${N(L.length)} a CSV</button></div>`;
+    $('#sqTabla').querySelectorAll('tr.clic').forEach(tr => tr.onclick = () => abrirItem(+tr.dataset.i)); enlazarUbic($('#sqTabla'));
+    const mas = $('#sqMas'); if (mas) mas.onclick = () => { F.lim += 300; pintar(); };
+    $('#sqExp').onclick = () => exportarTareas(L);
+    v.querySelectorAll('[data-tt]').forEach(el => el.classList.toggle('sel', el.dataset.tt === F.tipo));
+  };
+  const cambio = () => { F.lim = 100; pintar(); };
+  $('#sqVer').onchange = e => { F.ver = e.target.value; vSlotting(); };
+  $('#sqTipo').onchange = e => { F.tipo = e.target.value; cambio(); }; $('#sqArea').onchange = e => { F.area = e.target.value; cambio(); }; $('#sqZona').onchange = e => { F.zona = e.target.value; cambio(); };
+  $('#sqTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vSlotting.t2); vSlotting.t2 = setTimeout(cambio, 200); };
+  v.querySelectorAll('[data-tt]').forEach(el => el.onclick = () => { F.tipo = F.tipo === el.dataset.tt ? '' : el.dataset.tt; $('#sqTipo').value = F.tipo; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+  v.querySelectorAll('tr[data-ga].clic').forEach(el => el.onclick = () => { F.area = el.dataset.ga === 'Todas' ? '' : el.dataset.ga; F.zona = el.dataset.gz === 'Todas' ? '' : el.dataset.gz; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+  $('#sqAplicar').onclick = () => { for (const id of ['diasCaraMin', 'diasCaraMax', 'aprovecha', 'capResurt', 'velPick', 'minResurt']) { const x = +$('#sq_' + id).value; if (x > 0 || (id === 'capResurt' && x === 0)) E.P[id] = x; }
+    localStorage.setItem('cedi.params', JSON.stringify(E.P)); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
+  pintar(); vSlottingDetalle();
+}
+function exportarTareas(L) {
+  const q = (x) => { if (x == null) return ''; const s = String(x); return /[";\n]/.test(s) && !s.startsWith('="') ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const cu = (u) => u == null ? '' : `="${E.ubic.cod[u]}"`, n1 = (x) => x == null ? '' : String(Math.round(x * 10) / 10).replace('.', ',');
+  const lin = ['Prioridad;Tarea;Artículo;Descripción;ABC;Líneas 90 d;Venta por día;De ubicación;Medalla origen;A ubicación;Medalla destino;Intercambio;Cantidad;Capacidad hoy (u);Capacidad después (u);Posición llena aguanta (d);Queda en (d);Stock de picking hoy (d);Resurtidos por día;Resurtidos por día después;Reserva con más inventario;Unidades en esa reserva;Área;Tipo de zona;Qué hacer'];
+  for (const t of L) { const it = E.items[t.i];
+    lin.push([t.n, TAREAS[t.tipo][0], `="${it.sku}"`, it.desc, t.abc, t.l90, n1(t.media), cu(t.de), t.de == null ? '' : NOM_MED[t.medAntes || 0], cu(t.a), t.a == null ? '' : NOM_MED[t.medDesp || 0], t.swap ? 'Sí' : '', t.q, t.capAntes, t.capDesp, n1(t.cobAntes), n1(t.cobDesp), n1(t.hoy), n1(t.resAntes), n1(t.resDesp), cu(t.resU), t.resQ || '', t.area, t.zona, fraseTarea(t, false)].map(q).join(';')); }
+  lin.push('', `Cobertura mínima ${E.P.diasCaraMin} d; volumen aprovechable ${E.P.aprovecha} %. Corte WMS ${E.meta.wms.corte}; ventas ${E.meta.ventas.corte}.`);
+  const bl = new Blob(['﻿' + lin.join('\r\n')], { type: 'text/csv;charset=utf-8' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(bl); a.download = `tareas_slotting_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ------------------------------------------------------------------ slotting: detalle por artículo
+function vSlottingDetalle() {
+  const v = $('#spDetalle'), S = E.slot, P = E.P, m = E.meta, F = E.filtros.slot || (E.filtros.slot = { rec: '', abc: '', zona: '', texto: '', estiba: '' });
+  const k = S.kpi, pct = (a, b) => b ? N(100 * a / b, nf1) + ' %' : '—';
+  const num = (id, t, paso) => `<label>${t}<input type="number" id="sp_${id}" value="${P[id]}" step="${paso}" style="width:90px"></label>`;
+  const filasM = S.matriz.filter(x => !F.zona || x.zona === F.zona);
+  const abcRes = CLASES_ABC.map(c => { const a = S.art.filter(x => x.abc === c); return { c, n: a.length, l: a.reduce((s, x) => s + (E.items[x.idx].l90 || 0), 0),
+    qp: a.reduce((s, x) => s + x.qPick, 0), qd: a.reduce((s, x) => s + x.qDorada, 0), qr: a.reduce((s, x) => s + x.qRes, 0) }; });
+  v.innerHTML = `
+  <div class="tarjeta"><h2>Reglas y parámetros del detalle</h2>
+    <div class="nota-mini">Reglas aplicadas: <b>ABC por frecuencia de picking</b> (líneas de pedido, no unidades) → los A van a la <b>zona dorada</b> (base de la ubicación a ≤ ${P.alturaDorada} m, a la altura de la mano; Modula cuenta como dorada porque trae la bandeja al operario); los C y sin venta la liberan; lo <b>pesado abajo</b>; la <b>cara de picking</b> dimensionada en días de venta; <b>uniproducto</b> para los A; y el <b>contenedor ajustado al volumen</b> (cuarto, quinto, canasta). Zonas: ${ZONAS_PICKING.join(', ')} son picking; Almacenamiento, Reabastos y Respaldo son reserva.
+    Frecuencia = líneas de salida de los 90 días al ${fechaCorta(m.ventas.corte)}; existencias del WMS al ${fechaCorta(m.wms.corte)}; peso y volumen unitarios del ERP al ${fechaCorta(m.erp && m.erp.corte)}.</div>
+    <div class="filtros" style="margin-top:8px">${num('abcA', 'A hasta % de líneas', 1)}${num('abcB', 'B hasta % de líneas', 1)}${num('alturaDorada', 'Altura dorada máx. (m)', 0.1)}${num('pesoPesado', 'Pesado desde (kg/u)', 1)}${num('maxUbicPicking', 'Máx. ubic. picking por artículo', 1)}${num('llenadoMin', 'Llenado mínimo estiba (%)', 1)}<button id="spAplicar">Recalcular</button></div>
+    <div class="nota-mini">Parámetros de trabajo, no política aprobada. La altura de cada ubicación se estima como (nivel − 1) × alto del maestro.</div></div>
+  <div class="kpis">
+    <div class="kpi verde"><span class="t">Picks desde zona dorada</span><span class="v">${N(k.pctPicksDorada, nf1)} %</span><span class="s">de ${N(k.lineas90)} líneas de 90 d, artículos con stock a la altura de la mano</span></div>
+    <div class="kpi rojo"><span class="t">Picks sin stock en picking</span><span class="v">${N(k.pctPicksSinPicking, nf1)} %</span><span class="s">líneas de artículos que solo están en reserva u otras zonas</span></div>
+    <div class="kpi ambar"><span class="t">Zona dorada ocupada por C / sin venta</span><span class="v">${pct(k.doradaConCS, k.doradaOcupadas)}</span><span class="s">${N(k.doradaConCS)} de ${N(k.doradaOcupadas)} posiciones doradas con stock</span></div>
+    <div class="kpi violeta"><span class="t">Ubicaciones de picking multiproducto</span><span class="v">${pct(k.pickMulti, k.pickUbic)}</span><span class="s">${N(k.pickMulti)} de ${N(k.pickUbic)} con stock</span></div>
+    ${Object.entries(RECS).map(([c, [t]]) => `<div class="kpi clic" data-rec="${c}"><span class="t">${t}</span><span class="v">${N(k.porRec[c])}</span><span class="s">artículos · clic para listarlos</span></div>`).join('')}
+  </div>
+  <div class="dos">
+    <div class="tarjeta"><h2>ABC por frecuencia y dónde está cada clase</h2><table class="tabla"><thead><tr><th>Clase</th><th class="num">Artículos</th><th class="num">% líneas</th><th class="num">U. en picking</th><th class="num">de ellas en zona dorada</th><th class="num">U. en reserva</th></tr></thead><tbody>
+      ${abcRes.map(r => `<tr class="clic" data-abc="${r.c}"><td><span class="etq abc${r.c}">${esc(NOM_ABC[r.c])}</span></td><td class="num">${N(r.n)}</td><td class="num">${r.c === 'F' || r.c === 'P' ? '—' : pct(r.l, S.totL)}</td><td class="num">${N(r.qp)}</td><td class="num">${pct(r.qd, r.qp)}</td><td class="num">${N(r.qr)}</td></tr>`).join('')}</tbody></table>
+      <div class="nota-mini">Un buen slotting tiene los A casi 100 % en zona dorada y pocas unidades C / sin venta ocupándola.</div></div>
+    <div class="tarjeta"><h2>Zona × tipo de estiba · uniproducto y multiproducto</h2>
+      <div class="filtros"><label>Zona<select id="spZona"><option value="">Todas</option>${[...new Set(S.matriz.map(x => x.zona))].map(z => `<option>${esc(z)}</option>`).join('')}</select></label></div>
+      <div class="envoltura-tabla" style="max-height:360px"><table class="tabla compacta"><thead><tr><th>Zona</th><th>Tipo de estiba</th><th class="num">Definidas</th><th class="num">Ocupadas</th><th class="num">Uni</th><th class="num">Multi</th><th class="num">Ref.</th><th class="num">Unidades</th><th class="num">% u. A</th><th class="num">% u. C+sin venta</th><th class="num">Llenado mediano</th></tr></thead><tbody>
+      ${filasM.map(x => { const qa = x.qAbc; return `<tr class="clic" data-zona="${esc(x.zona)}" data-estiba="${esc(x.estiba)}"><td>${esc(x.zona)}</td><td>${esc(x.estiba)}</td><td class="num">${N(x.def)}</td><td class="num">${pct(x.con, x.def)}</td><td class="num">${N(x.uni)}</td><td class="num">${N(x.multi)}</td><td class="num">${N(x.nRefs)}</td><td class="num">${N(x.q)}</td><td class="num">${pct(qa.A, x.q)}</td><td class="num">${pct(qa.C + qa.S, x.q)}</td><td class="num">${x.llenMed == null ? '—' : N(x.llenMed, nf0) + ' %'}</td></tr>`; }).join('')}</tbody></table></div>
+      <div class="nota-mini">Llenado = volumen ERP de lo guardado ÷ ancho × largo × alto del maestro. Clic en una fila para ver sus artículos.</div></div>
+  </div>
+  <div class="filtros">
+    <label>Recomendación<select id="spRec"><option value="">Todas las que requieren cambio</option>${Object.entries(RECS).map(([c, [t]]) => `<option value="${c}">${t}</option>`).join('')}<option value="NINGUNA">Sin cambio</option><option value="TODOS">Todos los artículos</option></select></label>
+    <label>Clase ABC<select id="spAbc"><option value="">Todas</option>${CLASES_ABC.map(c => `<option value="${c}">${esc(NOM_ABC[c])}</option>`).join('')}</select></label>
+    <label>Buscar<input id="spTexto" type="search" placeholder="Artículo o descripción"></label>
+    ${F.estiba ? `<span class="chip-linea">Zona ${esc(F.zona)} · ${esc(F.estiba)} <button id="spQuitar">Quitar</button></span>` : ''}
+  </div><div id="spTabla"></div>`;
+  $('#spZona').value = F.zona; $('#spRec').value = F.rec; $('#spAbc').value = F.abc; $('#spTexto').value = F.texto;
+  const enCelda = (a) => !F.estiba || E.detPorItem[a.idx].some(d => { const r = S.ub[E.det.u[d]]; return r.zona === F.zona && r.estiba === F.estiba; });
+  const pintar = () => { const t = F.texto.trim().toLowerCase();
+    const filas = E.items.filter(it => { const a = it.sl;
+      if (F.rec !== 'TODOS' && (F.rec === 'NINGUNA' ? a.rec : F.rec ? !a.recs.some(r => r.k === F.rec) : !a.rec)) return false;
+      return (!F.abc || a.abc === F.abc) && (!F.zona || a.zonas.has(F.zona)) && enCelda(a) && (!t || it.buscable.includes(t)); });
+    tabla($('#spTabla'), { cols: ['sku', 'desc', 'abc', 'rec', 'recr', 'l90', 'm90', 'peso', 'qpick', 'cappick', 'dcap', 'dcara', 'resd', 'qres', 'ubpick', 'pdor', 'multi', 'exist'], filas, orden: 'rec', nombre: 'slotting' }); };
+  for (const [id, key] of [['spRec', 'rec'], ['spAbc', 'abc']]) $('#' + id).onchange = e => { F[key] = e.target.value; pintar(); };
+  $('#spZona').onchange = e => { F.zona = e.target.value; F.estiba = ''; vSlottingDetalle(); };
+  $('#spTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vSlottingDetalle.t); vSlottingDetalle.t = setTimeout(pintar, 200); };
+  $('#spAplicar').onclick = () => { for (const id of Object.keys(P_SLOT)) { const c = $('#sp_' + id); if (!c) continue; const x = +c.value; if (x > 0) E.P[id] = x; } localStorage.setItem('cedi.params', JSON.stringify(E.P)); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
+  v.querySelectorAll('[data-rec]').forEach(el => el.onclick = () => { F.rec = el.dataset.rec; F.abc = ''; vSlottingDetalle(); $('#spTabla').scrollIntoView({ behavior: 'smooth' }); });
+  v.querySelectorAll('tr[data-abc]').forEach(el => el.onclick = () => { F.abc = el.dataset.abc; F.rec = 'TODOS'; F.estiba = ''; F.zona = ''; vSlottingDetalle(); $('#spTabla').scrollIntoView({ behavior: 'smooth' }); });
+  v.querySelectorAll('tr[data-estiba]').forEach(el => el.onclick = () => { F.zona = el.dataset.zona; F.estiba = el.dataset.estiba; F.rec = 'TODOS'; F.abc = ''; vSlottingDetalle(); $('#spTabla').scrollIntoView({ behavior: 'smooth' }); });
+  const q = $('#spQuitar'); if (q) q.onclick = () => { F.estiba = ''; vSlottingDetalle(); };
+  pintar();
+}
+
+function filaTraslados(T, un) {
+  if (!T) return '';
+  const uns = [...new Set(T.archivos.flatMap(a => a.unidades_negocio))].join(', ');
+  const nota = T.lineas_ventana ? `Suman ${N(T.unidades_90d)} u a la demanda de 90 d (ventas: ${N(T.ventas_90d)} u). Envíos leídos: ${fechaCorta(T.desde)} – ${fechaCorta(T.hasta)}; si el archivo no cubre toda la ventana, la demanda queda corta.`
+    : T.archivos.length ? `No suman: no hay envíos de ${un} hasta el corte de ventas (los archivos traen ${uns || 'ninguna UN'}).` : 'No suman: no hay archivos de traslados leídos.';
+  return `<tr><td>Traslados (demanda)</td><td>${T.archivos.length} archivo(s)</td><td>${fechaCorta(T.hasta)}</td><td>—</td><td>${esc(nota)}</td></tr>`;
+}
+
+async function vFuentes() {
+  const m = E.meta, V = m.ventas, v = $('#v-fuentes'), cu = m.calidad.ubicaciones;
+  const st = await fetch('/api/estado').then(r => r.json()).catch(() => ({}));
+  const fila = (t, x) => `<div><span>${t}</span>${x}</div>`;
+  v.innerHTML = `
+  <div class="tarjeta"><h2>Datos cargados</h2><div class="pares">
+    ${fila('Procesados en este navegador', esc(m.generado))}${fila('Bodega', esc(m.unidad_negocio))}</div>
+    <div class="nota-mini">Los archivos se leyeron en este equipo y no se subieron a ningún servidor. Para actualizar, use <b>Cargar datos…</b> con los archivos nuevos.</div></div>
+  <div class="tarjeta"><h2>Cortes por fuente</h2><table class="tabla"><thead><tr><th>Fuente</th><th>Archivo utilizado</th><th>Corte</th><th>Rezago</th><th>Evidencia del corte</th></tr></thead><tbody>
+    <tr><td>WMS (existencias físicas)</td><td>${esc(m.wms.archivo)}</td><td>${fechaCorta(m.wms.corte)}</td><td>${m.wms.rezago_dias} d</td><td>${esc(m.wms.evidencia_corte)}</td></tr>
+    <tr><td>ERP (cantidad y valor contable)</td><td>${m.erp ? esc(m.erp.archivo) : '—'}</td><td>${m.erp ? fechaCorta(m.erp.corte) : '—'}</td><td>${m.erp ? m.erp.rezago_dias + ' d' : '—'}</td><td>${m.erp ? esc(m.erp.evidencia_corte) : 'Sin contable legible'}</td></tr>
+    <tr><td>Ventas (demanda)</td><td>${V.archivos.filter(a => a.dias_usados > 0).length} archivos</td><td>${fechaCorta(V.corte)}</td><td>${V.rezago_dias} d</td><td>Fecha más reciente con salidas</td></tr>
+    ${filaTraslados(V.traslados, m.unidad_negocio)}
+    <tr><td>Maestro de ubicaciones</td><td>${esc(m.maestro.archivo || '—')}</td><td colspan="2">no es inventario</td><td>${esc(m.maestro.nota || '')}</td></tr></tbody></table>
+    <div class="nota alerta">Los tres cortes son distintos: la comparación WMS–ERP <b>no</b> es una conciliación del mismo día.</div></div>
+  <div class="tarjeta"><h2>Ventas: archivos, periodos y superposición</h2>
+    <div class="pares">${fila('Cobertura continua hasta el corte', `${fechaCorta(V.bloque_continuo_desde)} – ${fechaCorta(V.corte)} (${V.dias_bloque_continuo} d)`)}${fila('Intervalos cubiertos', V.intervalos_cubiertos.map(i => fechaCorta(i[0]) + '–' + fechaCorta(i[1])).join(' · '))}
+    ${fila('Días presentes en más de un archivo', N(V.solape.dias_en_mas_de_un_archivo))}${fila('Líneas descartadas por superposición', N(V.solape.lineas_descartadas_por_solape))}</div>
+    <div class="nota">${esc(V.clave_deduplicacion)}</div><div class="nota-mini">${esc(V.unidad)}</div>
+    <div class="envoltura-tabla" style="max-height:300px"><table class="tabla"><thead><tr><th>Archivo</th><th>Fechas internas</th><th class="num">Filas</th><th class="num">Duplicadas exactas</th><th class="num">Días usados</th><th class="num">Líneas usadas</th><th>Nota</th></tr></thead><tbody>
+    ${V.archivos.map(a => `<tr><td>${esc(a.archivo)}</td><td>${a.min_fecha ? fechaCorta(a.min_fecha) + ' – ' + fechaCorta(a.max_fecha) : '—'}</td><td class="num">${N(a.filas)}</td><td class="num">${N(a.duplicadas_exactas)}</td><td class="num">${N(a.dias_usados)}</td><td class="num">${N(a.lineas_usadas)}</td><td>${esc(a.nota || '')}</td></tr>`).join('')}</tbody></table></div>
+
+    ${V.evidencia_historica ? `<div class="nota-mini">Evidencia histórica: ${esc(V.evidencia_historica.nota)} Mejora la fecha de última venta de ${N(V.evidencia_historica.articulos_con_fecha_mejorada)} artículos.</div>` : ''}</div>
+  <div class="dos"><div class="tarjeta"><h2>ERP: consistencia del valor</h2>${m.erp ? `<div class="pares">
+    ${fila('Artículos en el contable', N(m.erp.resumen.articulos_contable))}${fila('Valor total del contable', N(m.erp.resumen.valor_total_contable))}${fila('Valor de artículos con existencia WMS', N(m.erp.resumen.valor_articulos_con_existencia_wms))}
+    ${fila('Con saldo ERP y sin existencia WMS', `${N(m.erp.resumen.articulos_con_saldo_sin_wms)} art. · ${N(m.erp.resumen.valor_con_saldo_sin_wms)}`)}
+    ${fila('Total libros = disp + reserv + restr', N(100 * m.erp.consistencia.total_igual_disp_mas_reserv_mas_restr, nf2) + '% de filas')}${fila('Valor = Total libros × Coste Uni', N(100 * m.erp.consistencia.valor_igual_total_por_costo, nf2) + '% de filas')}
+    ${fila('Valores negativos', N(m.erp.consistencia.valores_negativos))}${fila('Moneda', esc(m.erp.moneda))}</div>
+    <div class="nota-mini">Campo de valor: ${esc(m.erp.campo_valor)}. El valor se toma una vez por artículo y nunca se reparte ni se suma por ubicación o LPN. Unidades de medida con saldo: ${esc(JSON.stringify(m.erp.resumen.um))}.</div>` : '<p class="vacio">Sin contable legible.</p>'}</div>
+    <div class="tarjeta"><h2>Ubicaciones</h2><div class="pares">
+    ${fila('Maestro: ubicaciones', N(cu.maestro_total))}${fila('Maestro: código con el formato de la bodega', N(cu.maestro_codigo_valido))}${fila('Maestro: excepciones de formato', N(cu.maestro_excepciones))}
+    ${fila('WMS: ubicaciones con stock', N(cu.wms_con_stock))}${fila('WMS: código válido', N(cu.wms_codigo_valido))}${fila('WMS: excepciones (sin coordenadas)', N(cu.wms_excepciones))}
+    ${fila('Definidas y sin stock (vacías)', N(cu.maestro_validas_sin_stock))}${fila('Con stock y no definidas en el maestro', N(cu.wms_no_en_maestro))}</div>
+    <h3>Excepciones de formato con existencia (no se dibujan)</h3><div class="envoltura-tabla" style="max-height:220px"><table class="tabla"><thead><tr><th>Prefijo</th><th class="num">Ubicaciones</th><th class="num">Partidas</th><th class="num">Unidades</th></tr></thead><tbody>
+    ${m.calidad.excepciones_por_prefijo.map(x => `<tr><td>${esc(x.prefijo)}</td><td class="num">${N(x.ubicaciones)}</td><td class="num">${N(x.partidas)}</td><td class="num">${N(x.unidades)}</td></tr>`).join('')}</tbody></table></div></div></div>`;
+}
+
+// ------------------------------------------------------------------ detalle de artículo
+export async function abrirItem(i) {
+  const it = E.items[i], m = E.meta, c = $('#cajonCuerpo'), P = E.P;
+  const ds = E.detPorItem[i].slice().sort((a, b) => (E.det.ed[b] ?? -1) - (E.det.ed[a] ?? -1));
+  const par = (t, x) => `<div><span>${t}</span>${x}</div>`;
+  const esM = it.clase === 'M';
+  const colores = ['#2b8a3e', '#94d82d', '#fab005', '#e8590c', '#c92a2a'];
+  c.innerHTML = `<h2>${esc(it.sku)} <span class="etq ${it.clase}">${CLASES[it.clase]}</span></h2><div>${esc(it.desc || '')}</div>
+  <div class="nota"><b>${esc(it.accion)}.</b> ${esc(it.razon)}</div><div>${etiquetas(it)}</div>
+  <h3>Existencia WMS · corte ${fechaCorta(m.wms.corte)}</h3><div class="pares">${par('Total', N(it.exist) + ' u')}${par('Disponible', N(it.q_disp) + ' u')}${par('Recogido', N(it.q_recog))}${par('Restringido', N(it.q_rest))}${par('Carga', N(it.q_carga))}${par('Por caducar', N(it.q_caduc))}${par('Área no vendible', N(it.q_novend))}${par('En retención', N(it.q_retenido))}${par('Ubicaciones', N(it.n_ubic))}${par('Partidas', N(it.n_part))}</div>
+  <h3>Demanda · corte ${fechaCorta(m.ventas.corte)}</h3>
+  ${esM ? `<div class="pares">${par('Demanda 30 d', celdaVenta(it, it.v30))}${par('Demanda 90 d', celdaVenta(it, it.v90))}${par('Media diaria 30 d', celdaVenta(it, it.m30, nf2))}${par('Media diaria 90 d', celdaVenta(it, it.m90, nf2))}${par('30 d vs 30 anteriores', celdaTend(it) + ` <span class="nota-mini">(${N(it.v30)} vs ${N(it.vprev30)})</span>`)}${par('Cobertura', celdaCob(it))}${par('Última salida observada', it.ult_venta ? fechaCorta(it.ult_venta) + ` · ${N(it.diasSinVenta)} d` : 'Ninguna en los archivos')}${par('Fuente de esa fecha', esc(it.ult_fuente || '—'))}</div><div id="cjSerie" class="nota-mini">Cargando serie diaria…</div>`
+      : `<div class="nota alerta">Sin archivos de salidas: ventas, medias y cobertura no se calculan.</div>`}
+  <h3>Contable ERP ${m.erp ? '· corte ' + fechaCorta(m.erp.corte) : ''}</h3>
+  ${it.valor != null ? `<div class="pares">${par('Total libros', N(it.erp_total))}${par('Saldo disponible', N(it.erp_disp))}${par('Saldo reservado', N(it.erp_reserv))}${par('Saldo restringido', N(it.erp_restr))}${par('Coste unitario', N(it.costo, nf2))}${par('Valor contable', N(it.valor))}${par('Familia', esc(it.fam || '—'))}${par('Tipo Utlz', esc(it.tipo_utlz || '—'))}${par('Sublínea', esc(it.sublinea || '—'))}${par('Marca', esc(it.marca || '—'))}${par('Alta en ERP', fechaCorta(it.f_alta))}${par('Diferencia WMS − ERP', N(it.exist - it.erp_total) + ' u <span class="nota-mini">(cortes distintos)</span>')}</div>
+    <div class="nota-mini">El valor corresponde al artículo completo según libros; no se reparte por ubicación. Moneda no identificada en la fuente.</div>` : '<p class="vacio">El artículo no aparece en el contable.</p>'}
+  <h3>Slotting</h3><div class="pares">${par('Clase ABC (frecuencia)', esc(NOM_ABC[it.abc]))}${par('Líneas de salida 90 d', it.clase === 'M' ? N(it.l90) : '—')}${par('Peso / volumen unitario', `${N(it.peso_u, nf2)} kg · ${N(it.vol_u)} cm³`)}${par('U. en picking · reserva', `${N(it.sl.qPick)} · ${N(it.sl.qRes)}`)}${par('% de picking en zona dorada', it.sl.pctDorada == null ? '—' : N(it.sl.pctDorada, nf0) + ' %')}${par('Stock de picking hoy alcanza para', dD(it.sl.diasCara))}${par('Capacidad de sus posiciones de picking', it.sl.caras.length ? N(it.sl.capPick) + ' u en ' + it.sl.caras.length + (it.sl.caras.length > 1 ? ' posiciones' : ' posición') + (it.sl.capEst ? ' <span class="nota-mini">(parte sin medidas: se toma lo que hay)</span>' : '') : '—')}${par('Posición llena aguanta', cobH(it.sl.diasCap))}${par('Resurtidos al día', it.sl.resurt == null ? '—' : N(it.sl.resurt, nf2))}${par('Reserva con más inventario', it.sl.resU == null ? 'Sin stock en reserva' : enlU(it.sl.resU) + ' · ' + N(it.sl.resQ) + ' u')}</div>
+  ${(() => { const Q = calidad(), ts = Q && Q.porItem.get(i); return ts ? `<div class="decision"><b>Tareas:</b><br>${ts.map(t => `<b>#${t.n} ${TAREAS[t.tipo][0]}.</b> ${fraseTarea(t)}`).join('<br>')}</div>` : ''; })()}
+  ${it.sl.recs.length ? `<div class="decision">${it.sl.recs.map(r => `<b>${RECS[r.k][0]}:</b> ${esc(RECS[r.k][1])}`).join('<br>')}</div>` : '<div class="nota-mini">Sin cambios de slotting sugeridos con los parámetros actuales.</div>'}
+  <h3>Antigüedad de las existencias</h3><div class="pares">${par('Edad máxima', N(it.edad_max) + ' d')}${par('Edad mínima', N(it.edad_min) + ' d')}${par('Promedio ponderado', N(it.edad_prom, nf0) + ' d')}${par(`Unidades ≥ ${P.umbralAntig} d`, N(it.qAnt))}${par('Con FIFO como alternativa', N(it.q_fifo) + ' u')}${par('Con fecha de caducidad', it.q_cad ? `${N(it.q_cad)} u · ${it.venc_min < 0 ? 'vencido hace ' + N(-it.venc_min) + ' d' : 'vence en ' + N(it.venc_min) + ' d'}` : 'Sin control de caducidad')}${par('Vencidas al corte', N(it.q_vencido) + ' u')}${par('Último movimiento', it.mov_min == null ? '—' : 'hace ' + N(it.mov_min) + ' d')}${par('Días de inventario', it.diasInv == null ? '—' : N(it.diasInv, nf0) + ' d')}${par('Sin fecha válida', N(it.q_sin_fecha) + ' u')}</div>
+  ${barras(m.rangos_edad.map((t, k) => ({ t: t + ' d', v: it['r' + k], c: colores[k] })), it.exist)}
+  <h3>Partidas por ubicación (${N(ds.length)}) <span class="enlace" id="cjMapa">Ver todas en el mapa 3D</span></h3>
+  <div class="envoltura-tabla" style="max-height:340px"><table class="tabla compacta"><thead><tr><th>Ubicación</th><th>Zona · estiba</th><th>LPN</th><th class="num">Cant.</th><th>Estado</th><th class="num">Edad (d)</th><th>Base</th></tr></thead><tbody>
+  ${ds.slice(0, 400).map(d => `<tr><td><span class="enlace" data-u="${esc(E.ubic.cod[E.det.u[d]])}">${esc(E.ubic.cod[E.det.u[d]])}</span></td><td class="nota-mini">${esc(E.slot.ub[E.det.u[d]].zona)}${E.slot.ub[E.det.u[d]].dorada ? ' · dorada' : ''}<br>${esc(E.slot.ub[E.det.u[d]].estiba)}</td><td>${esc(E.det.l[d])}</td><td class="num">${N(E.det.q[d])}</td><td>${esc(m.estados[E.det.e[d]])}${E.det.r[d] ? ' · retención' : ''}</td><td class="num">${N(E.det.ed[d])}</td><td>${['Recepción', 'FIFO (alternativa)', 'Sin fecha válida'][E.det.b[d]]}${E.det.f[d] ? ' ' + fechaCorta(E.det.f[d]) : ''}</td></tr>`).join('')}</tbody></table></div>
+  ${ds.length > 400 ? `<div class="nota-mini">Se muestran las 400 partidas más antiguas de ${N(ds.length)}.</div>` : ''}`;
+  $('#cajon').hidden = false;
+  $('#cjMapa').onclick = () => { $('#cajon').hidden = true; ir('mapa'); E.mapa.resaltarItem(i); };
+  enlazarUbic(c);
+  c.querySelectorAll('[data-u]').forEach(a => a.onclick = () => { $('#cajon').hidden = true; ir('mapa'); E.mapa.irAUbic(a.dataset.u); });
+  if (esM) {
+    const s = await fetch('/api/ventas?sku=' + encodeURIComponent(it.sku)).then(r => r.json()).catch(() => ({ serie: [] }));
+    const fin = Date.parse(m.ventas.corte), mapa = new Map(s.serie), serie = [];
+    for (let k = 89; k >= 0; k--) { const f = new Date(fin - k * 864e5).toISOString().slice(0, 10); serie.push([f, mapa.get(f) || 0]); }
+    const cj = $('#cjSerie'); if (cj) cj.innerHTML = 'Demanda diaria (ventas + traslados), últimos 90 días calendario:' + lineaSvg(serie, { alto: 90 });
+  }
+}
+
+// ------------------------------------------------------------------ navegación y arranque
+const VISTAS = { slotting: vSlotting, resumen: vResumen, acciones: vAcciones, demanda: vDemanda, antiguedad: vAntiguedad, estados: vEstados, fuentes: vFuentes, mapa: () => E.mapa.mostrar() };
+export function ir(v) {
+  E.vista = v;
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('activa', b.dataset.v === v));
+  document.querySelectorAll('.vista').forEach(s => s.hidden = s.id !== 'v-' + v);
+  VISTAS[v]();
+}
+
+function parametros() {
+  const d = $('#dlgParams'), campos = { pObjetivo: 'diasObjetivo', pBaja: 'umbralBaja', pSobre: 'umbralSobre', pAntig: 'umbralAntig', pVentana: 'ventanaSinVenta' };
+  const llenar = (P) => { for (const [id, k] of Object.entries(campos)) $('#' + id).value = P[k]; $('#pBase').value = P.baseMedia; };
+  $('#btnParams').onclick = () => { llenar(E.P); d.showModal(); };
+  $('#pDef').onclick = () => llenar(P_DEF);
+  d.addEventListener('close', () => {
+    if (d.returnValue !== 'ok') return;
+    for (const [id, k] of Object.entries(campos)) { const v = +$('#' + id).value; if (v > 0) E.P[k] = v; }
+    E.P.baseMedia = $('#pBase').value;
+    localStorage.setItem('cedi.params', JSON.stringify(E.P));
+    recalcular(); E.mapa.refrescarColores(); ir(E.vista);
+  });
+}
+
+async function vigilarEstado() {
+  try {
+    const st = await fetch('/api/estado').then(r => r.json());
+    const h = $('#hEstado');
+    h.textContent = st.ultimo_intento ? 'Datos procesados en este navegador · ' + st.ultimo_intento : '';
+    h.title = st.mensaje || '';
+    $('#btnActualizar').disabled = !!st.ejecutando;
+  } catch { $('#hEstado').textContent = ''; }
+}
+
+const CARGA = instalarCarga();
+$('#btnActualizar').onclick = () => CARGA.abrir();
+async function iniciar() {
+  try { await cargar(); }
+  catch (e) {
+    $('#hEstado').textContent = 'Sin datos';
+    $('#aviso').hidden = false; $('#aviso').innerHTML = 'Todavía no hay datos en este navegador. Use <b>Cargar datos…</b> y escoja sus archivos: se procesan aquí mismo y no se suben a ningún servidor.';
+    CARGA.abrir(); return;
+  }
+  cabecera(); parametros();
+  instalarAyuda(() => E.vista);
+  E.mapa = crearMapa(E, { abrirItem, N, nf1, esc, fechaCorta, CLASES, calidad, fraseTarea, reindexar });
+  document.querySelectorAll('#nav button').forEach(b => b.onclick = () => ir(b.dataset.v));
+  $('#cajonCerrar').onclick = () => $('#cajon').hidden = true;
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#cajon').hidden = true; });
+  const inicial = location.hash.slice(1); ir(inicial in VISTAS ? inicial : 'resumen');
+  vigilarEstado();
+  E.listo = true;
+}
+iniciar();
