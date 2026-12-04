@@ -552,6 +552,9 @@ export function ubicacionIdeal(E, S, Q, Pin = {}) {
   const cuenta = (fn) => filas.reduce((s, f) => s + (fn(f) ? 1 : 0), 0), conMov = new Set(Q.tareas.filter(t => t.tipo === 'ASIGNAR' && t.a != null).map(t => t.i));
   const liberadas = Q.tareas.filter(t => ((t.tipo === 'LIBERAR' || t.tipo === 'SIN_VENTA') && t.de != null && Q.med[t.de] === ORO) || (t.tipo === 'A_ORO' && t.swap)).length;
   let asig = 0, asigSin = 0; for (const r of S.ub) if (r.pick && r.asig) { asig++; if (!r.q) asigSin++; }
+  // posiciones de picking activas sin ningún artículo amarrado en el reabastecimiento: el WMS no las resurte
+  const ubSin = W ? S.ub.filter(r => r.pick && !r.reab && !(E.ubic.fuera && E.ubic.fuera[r.u])) : [];
+  const ubPick = S.ub.filter(r => r.pick && !(E.ubic.fuera && E.ubic.fuera[r.u])).length;
   const res = {
     aFuera: [cuenta(f => f.abc === 'A' && !f.bien), cuenta(f => f.abc === 'A' && !f.bienDesp)],
     bFuera: [cuenta(f => f.abc === 'B' && !f.bien), cuenta(f => f.abc === 'B' && !f.bienDesp)],
@@ -561,6 +564,7 @@ export function ubicacionIdeal(E, S, Q, Pin = {}) {
     bien: [cuenta(f => f.bien === true), cuenta(f => f.bienDesp === true)], conRegla: cuenta(f => f.bien != null), asig, asigSin,
     wms: W && { n: cuenta(f => f.wms), conRegla: cuenta(f => f.wms && f.wms.bien != null), bien: cuenta(f => f.wms && f.wms.bien === true), ventaSin: cuenta(f => f.l90 > 0 && !f.wms),
       sinVenta: cuenta(f => f.wms && f.abc === 'S'), corto: cuenta(f => f.wms && f.wms.corto), fuera: cuenta(f => f.wms && f.wms.fuera), noPick: cuenta(f => f.wms && !f.wms.pick),
-      aMal: cuenta(f => f.abc === 'A' && f.wms && f.wms.bien === false) } };
+      aMal: cuenta(f => f.abc === 'A' && f.wms && f.wms.bien === false),
+      ubPick, ubSin: ubSin.map(r => ({ u: r.u, q: r.q, skus: [...r.skus], med: Q.med[r.u] || 0 })), ubSinStock: ubSin.filter(r => r.q > 0).length, ubSinMed: [1, 2, 3].map(m => ubSin.filter(r => !r.q && Q.med[r.u] === m).length) } };
   return { filas, res };
 }

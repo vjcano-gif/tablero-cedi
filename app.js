@@ -573,6 +573,12 @@ function tarjetaResumen(I, C, c, Ah, Q) {
       ${kpi('ambar', 'Con venta y sin posición de picking', N(r.sinPick[0]), N(r.sinPick[1]), 'cada pedido obliga a bajar de la reserva')}
       ${kpi('violeta', 'Posiciones oro con C o sin venta', N(r.oroCS[0]), N(r.oroCS[1]), 'oro que debería estar con un A')}
     </div>
+    ${r.wms && r.wms.ubSin.length ? `<div class="aviso" style="margin:10px 0;border:1px solid #f0c987;border-radius:6px;line-height:1.6">
+      <b>${N(r.wms.ubSin.length)} de ${N(r.wms.ubPick)} posiciones de picking activas no tienen slotting en el WMS</b> (ningún artículo amarrado en el reabastecimiento).
+      <br><b>${N(r.wms.ubSinStock)} tienen existencia</b>: el WMS no las resurte; cuando se acaban, el pedido se queda sin ubicación fija.
+      <b>${N(r.wms.ubSin.length - r.wms.ubSinStock)} están vacías</b>: posiciones libres para amarrar artículos que hoy no tienen slotting
+      (${['oro', 'plata', 'bronce'].map((m, k) => `${N(r.wms.ubSinMed[k])} ${m}`).join(' · ')}${r.wms.ubSin.length - r.wms.ubSinStock - r.wms.ubSinMed.reduce((a, b) => a + b, 0) ? ` · ${N(r.wms.ubSin.length - r.wms.ubSinStock - r.wms.ubSinMed.reduce((a, b) => a + b, 0))} sin medalla (fuera del plano)` : ''}).
+      <button id="sqSinSlot" style="margin-left:6px">Exportar la lista a CSV</button></div>` : ''}
     <details><summary>Ver todos los indicadores${r.wms ? ' y el slotting del WMS' : ''}</summary>
     <table class="tabla compacta" style="max-width:820px"><thead><tr><th>Indicador</th><th class="num">Hoy</th><th class="num">Si se ejecutan las tareas</th></tr></thead><tbody>
       ${fila('Posiciones de picking en el plano', N(t.inst), N(t.inst), `${N(t.inst - t.vacias)} con stock · ${N(t.vacias)} sin stock hoy (activas pero sin unidades)${t.inactivas ? ` · aparte, ${N(t.inactivas)} inactivas en el WMS (“Ubicación utilizable” desmarcada) que no se cuentan ni se proponen como destino${t.inactivasStock ? `; ${N(t.inactivasStock)} inactivas tienen stock: hay que sacarlo o reactivarlas` : ''}` : ''}`)}
@@ -618,6 +624,7 @@ function celdaWms(f) {
     ${w.bien === false ? '<span class="etq mal">Fuera de su medalla</span>' : w.bien ? '<span class="etq bien">Bien</span>' : ''}${w.corto ? '<span class="etq mal">Máximo corto</span>' : ''}${w.fuera ? '<span class="etq">Stock en otra ubicación</span>' : ''}${f.abc === 'S' ? '<span class="etq">Sin venta</span>' : ''}`;
 }
 function enlazarIdeal(I) {
+  if ($('#sqSinSlot')) $('#sqSinSlot').onclick = () => exportarSinSlot(I.res.wms.ubSin);
   const F = E.filtros.ideal || (E.filtros.ideal = { area: '', abc: '', abcA: '', est: 'mal', texto: '', lim: 200 });
   const pintar = () => {
     const tx = F.texto.trim().toLowerCase();
@@ -638,6 +645,14 @@ function enlazarIdeal(I) {
   for (const [id, k] of [['uiArea', 'area'], ['uiAbc', 'abc'], ['uiAbcA', 'abcA'], ['uiEst', 'est']]) { $('#' + id).value = F[k]; $('#' + id).onchange = e => { F[k] = e.target.value; F.lim = 200; pintar(); }; }
   $('#uiTexto').value = F.texto; $('#uiTexto').oninput = e => { F.texto = e.target.value; clearTimeout(enlazarIdeal.t); enlazarIdeal.t = setTimeout(() => { F.lim = 200; pintar(); }, 200); };
   pintar();
+}
+function exportarSinSlot(L) {   // posiciones de picking activas sin artículo amarrado en el reabastecimiento
+  const q = (x) => { const s = String(x ?? ''); return /[";\n]/.test(s) && !s.startsWith('="') ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const lin = ['Ubicación;Área;Medalla;Unidades hoy;Artículos que tiene;Situación'];
+  for (const r of L) lin.push([`="${E.ubic.cod[r.u]}"`, areaDeCod(E.ubic.cod[r.u]), NOM_MED[r.med], r.q, r.skus.map(i => E.items[i].sku).join(' '),
+    r.q > 0 ? 'Con existencia y sin slotting: el WMS no la resurte' : 'Vacía: disponible para amarrar un artículo'].map(q).join(';'));
+  const bl = new Blob(['﻿' + lin.join('\r\n')], { type: 'text/csv;charset=utf-8' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(bl); a.download = `picking_sin_slotting_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function exportarIdeal(L) {
   const q = (x) => { if (x == null) return ''; const s = String(x); return /[";\n]/.test(s) && !s.startsWith('="') ? '"' + s.replace(/"/g, '""') + '"' : s; };
