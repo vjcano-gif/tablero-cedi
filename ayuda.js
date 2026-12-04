@@ -27,7 +27,7 @@ const G = {
   ]],
   antiguedad: ['Antigüedad', [
     ['Edad', 'Días desde la recepción de cada partida (si falta, la fecha FIFO). No es fecha de fabricación.'],
-    ['U. antiguas', 'Solo las partidas con edad mayor o igual al umbral; una partida vieja no vuelve viejo todo el artículo.'],
+    ['Unidades antiguas', 'Solo las partidas con edad mayor o igual al umbral; una partida vieja no vuelve viejo todo el artículo.'],
     ['Vencimiento', 'Opción “Con fecha de caducidad”: vencidos y por vencer. Las caducidades iguales a la recepción se marcan “a validar”.'],
   ]],
   estados: ['Inventario por estado', [

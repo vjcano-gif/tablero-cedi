@@ -245,3 +245,6 @@ label.boton:hover { background: #e7f5ff; }
 
 .guia-g .pasos { margin-bottom: 4px; }
 .guia-g .nota { margin-top: 0; }
+/* encabezados con explicación al pasar el mouse; zonas DDMRP con su color */
+.tabla th.ayuda{text-decoration:underline dotted #9aa9b1;text-underline-offset:3px;cursor:help}
+.tabla th.zRojo{color:#c92a2a}.tabla th.zAmarillo{color:#b08900}.tabla th.zVerde{color:#2b8a3e}

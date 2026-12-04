@@ -164,35 +164,35 @@ const COLS = {
   m90: { t: 'Media/día 90 d', num: 1, v: it => it.m90, h: it => celdaVenta(it, it.m90, nf2), x: it => it.clase === 'M' ? it.m90 : 'Sin fuente de ventas' },
   tend: { t: '30 d vs 30 previos', num: 1, v: it => it.tend, h: celdaTend, x: it => it.clase !== 'M' ? 'Sin fuente de ventas' : it.tend == null ? 'Sin base comparable' : Math.round(it.tend) + '%' },
   cob: { t: 'Cobertura', num: 1, v: it => it.cob, h: celdaCob, x: it => it.clase !== 'M' ? 'Sin fuente de ventas' : it.cob == null ? 'Sin demanda en la ventana' : Math.round(it.cob) },
-  exceso: { t: 'Exceso s/objetivo', num: 1, v: it => it.exceso, h: it => it.clase === 'M' ? N(it.exceso) : SIN_FUENTE, x: it => it.clase === 'M' ? it.exceso : '' },
-  ult: { t: 'Última salida obs.', v: it => it.ult_venta || '', h: it => it.clase === 'F' ? SIN_FUENTE : it.clase === 'P' ? PEND : (it.ult_venta ? fechaCorta(it.ult_venta) : '<span class="sf">Ninguna observada</span>'), x: it => it.clase === 'M' ? (it.ult_venta || 'Ninguna observada') : 'Sin fuente de ventas' },
+  exceso: { t: 'Exceso sobre el objetivo', num: 1, v: it => it.exceso, h: it => it.clase === 'M' ? N(it.exceso) : SIN_FUENTE, x: it => it.clase === 'M' ? it.exceso : '' },
+  ult: { t: 'Última salida', v: it => it.ult_venta || '', h: it => it.clase === 'F' ? SIN_FUENTE : it.clase === 'P' ? PEND : (it.ult_venta ? fechaCorta(it.ult_venta) : '<span class="sf">Ninguna observada</span>'), x: it => it.clase === 'M' ? (it.ult_venta || 'Ninguna observada') : 'Sin fuente de ventas' },
   dsv: { t: 'Días sin salida', num: 1, v: it => it.diasSinVenta, h: it => it.clase !== 'M' ? '—' : (it.diasSinVenta == null ? '<span class="sf">n/d</span>' : N(it.diasSinVenta)), x: it => it.diasSinVenta ?? '' },
   emax: { t: 'Edad máx. (d)', num: 1, v: it => it.edad_max },
   dinv: { t: 'Días de inventario', num: 1, v: it => it.diasInv, h: it => it.clase !== 'M' ? SIN_FUENTE : it.diasInv == null ? '<span class="sf">Sin venta 90 d</span>' : N(it.diasInv, nf0) },
-  qcad: { t: 'U. con caducidad', num: 1, v: it => it.q_cad },
-  qvenc: { t: 'U. vencidas', num: 1, v: it => it.q_vencido },
+  qcad: { t: 'Unidades con caducidad', num: 1, v: it => it.q_cad },
+  qvenc: { t: 'Unidades vencidas', num: 1, v: it => it.q_vencido },
   vmin: { t: 'Días a vencer (mín.)', num: 1, v: it => it.venc_min, h: it => it.venc_min == null ? '—' : (it.venc_min < 0 ? `<b style="color:#c92a2a">vencido hace ${N(-it.venc_min)}</b>` : N(it.venc_min)) },
   movmin: { t: 'Días sin movimiento', num: 1, v: it => it.mov_min },
   emin: { t: 'Edad mín. (d)', num: 1, v: it => it.edad_min },
-  eprom: { t: 'Edad prom. pond.', num: 1, v: it => it.edad_prom, h: it => N(it.edad_prom, nf0) },
-  qant: { t: 'U. antiguas', num: 1, v: it => it.qAnt },
+  eprom: { t: 'Edad promedio (d)', num: 1, v: it => it.edad_prom, h: it => N(it.edad_prom, nf0) },
+  qant: { t: 'Unidades antiguas', num: 1, v: it => it.qAnt },
   r0: { t: '0–90 d', num: 1, v: it => it.r0 }, r1: { t: '91–180', num: 1, v: it => it.r1 }, r2: { t: '181–365', num: 1, v: it => it.r2 }, r3: { t: '366–730', num: 1, v: it => it.r3 }, r4: { t: '>730', num: 1, v: it => it.r4 },
   sfecha: { t: 'Sin fecha', num: 1, v: it => it.q_sin_fecha },
-  valor: { t: 'Valor ERP art.', num: 1, v: it => it.valor, h: it => it.valor == null ? '<span class="sf">Sin ERP</span>' : N(it.valor) },
-  erpq: { t: 'Cant. ERP', num: 1, v: it => it.erp_total },
-  nubic: { t: 'Ubic.', num: 1, v: it => it.n_ubic },
+  valor: { t: 'Valor ERP', num: 1, v: it => it.valor, h: it => it.valor == null ? '<span class="sf">Sin ERP</span>' : N(it.valor) },
+  erpq: { t: 'Cantidad ERP', num: 1, v: it => it.erp_total },
+  nubic: { t: 'Ubicaciones', num: 1, v: it => it.n_ubic },
   abc: { t: 'ABC', v: it => CLASES_ABC.indexOf(it.abc) * -1, h: it => `<span class="etq abc${it.abc}">${it.abc === 'S' ? 'Sin venta' : it.abc}</span>`, x: it => NOM_ABC[it.abc] },
   l90: { t: 'Líneas 90 d', num: 1, v: it => it.l90, h: it => it.clase === 'M' ? N(it.l90) : SIN_FUENTE, x: it => it.clase === 'M' ? it.l90 : '' },
   peso: { t: 'Peso u (kg)', num: 1, v: it => it.peso_u, h: it => N(it.peso_u, nf1) },
-  qpick: { t: 'U. en picking', num: 1, v: it => it.sl.qPick },
-  qres: { t: 'U. en reserva', num: 1, v: it => it.sl.qRes },
-  ubpick: { t: 'Ubic. picking', num: 1, v: it => it.sl.ubPick },
+  qpick: { t: 'Unidades en picking', num: 1, v: it => it.sl.qPick },
+  qres: { t: 'Unidades en reserva', num: 1, v: it => it.sl.qRes },
+  ubpick: { t: 'Ubicaciones de picking', num: 1, v: it => it.sl.ubPick },
   pdor: { t: '% picking en zona dorada', num: 1, v: it => it.sl.pctDorada, h: it => it.sl.pctDorada == null ? '—' : N(it.sl.pctDorada, nf0) + ' %' },
   cappick: { t: 'Capacidad picking (u)', num: 1, v: it => it.sl.caras.length ? it.sl.capPick : null },
   dcap: { t: 'Posición llena aguanta (d)', num: 1, v: it => it.sl.diasCap, h: it => it.sl.diasCap == null ? '—' : N(it.sl.diasCap, nf1) },
   resd: { t: 'Resurtidos / día', num: 1, v: it => it.sl.resurt, h: it => it.sl.resurt == null ? '—' : N(it.sl.resurt, nf2) },
   dcara: { t: 'Stock de picking hoy (d)', num: 1, v: it => it.sl.diasCara, h: it => it.sl.diasCara == null ? '—' : N(it.sl.diasCara, nf1) },
-  multi: { t: 'Ubic. multiproducto', num: 1, v: it => it.sl.ubMulti },
+  multi: { t: 'Ubicaciones multiproducto', num: 1, v: it => it.sl.ubMulti },
   rec: { t: 'Recomendación de slotting', v: it => it.sl.prio, h: it => it.sl.rec ? `<b>${RECS[it.sl.rec][0]}</b>${it.sl.recs.length > 1 ? `<br><span class="nota-mini">+ ${it.sl.recs.slice(1).map(r => RECS[r.k][0]).join(' · ')}</span>` : ''}` : '<span class="sf">Sin cambio</span>', x: it => it.sl.recs.map(r => RECS[r.k][0]).join(' | ') },
   recr: { t: 'Por qué', v: it => it.sl.rec || '', h: it => it.sl.rec ? `<span class="nota-mini" style="display:block;min-width:300px">${esc(RECS[it.sl.rec][1])}</span>` : '', x: it => it.sl.rec ? RECS[it.sl.rec][1] : '' },
 };
@@ -469,7 +469,7 @@ function tarjetaBajada(B) {
     <div class="kpis"><div class="kpi rojo"><span class="t">Artículos que dependen de la reserva</span><span class="v">${N(L.length)}</span><span class="s">${N(B.probables)} con más de 50 % de probabilidad de pedirse hoy</span></div>
       <div class="kpi ambar"><span class="t">Líneas al día que caerían en reserva</span><span class="v">${N(B.lineasDia, nf1)}</span><span class="s">en promedio, si no se baja nada antes</span></div>
       <div class="kpi azul"><span class="t">Cupo de bajadas al día</span><span class="v">${cupo ? N(P.capResurt) : 'Sin definir'}</span><span class="s">${cupo ? `${N(Math.min(L.length, P.capResurt))} entran en el cupo` : 'Escríbalo en “Resurtidos que alcanzo a hacer al día”'}</span></div></div>
-    <div class="envoltura-tabla" style="max-height:360px"><table class="tabla compacta"><thead><tr><th>#</th><th>Artículo</th><th>Clase</th><th>Motivo</th><th class="num">Prob. hoy</th><th class="num">Líneas / día</th><th>Bajar de</th><th class="num">Cantidad</th></tr></thead><tbody>
+    <div class="envoltura-tabla" style="max-height:360px"><table class="tabla compacta"><thead><tr><th>#</th><th>Artículo</th><th>Clase</th><th>Motivo</th><th class="num">Probabilidad de agotarse hoy</th><th class="num">Líneas / día</th><th>Bajar de</th><th class="num">Cantidad</th></tr></thead><tbody>
       ${L.slice(0, 300).map(x => { const it = E.items[x.i]; return `<tr class="clic" data-bp="${x.i}" style="${x.enCupo ? '' : 'opacity:.55'}"><td class="num">${x.n}</td><td><b>${esc(it.sku)}</b><br><span class="nota-mini">${esc((it.desc || '').slice(0, 40))}</span></td><td>${esc(x.abc)}</td><td>${esc(x.motivo)}</td>
         <td class="num">${N(100 * x.prob, nf0)} %</td><td class="num">${N(x.lineasDia, nf1)}</td><td>${enlU(x.de)}</td><td class="num">${N(x.q)}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="fila botones"><button id="bpCsv">Exportar la lista (${N(L.length)})</button></div>
@@ -794,12 +794,12 @@ function vSlottingDetalle() {
     ${Object.entries(RECS).map(([c, [t]]) => `<div class="kpi clic" data-rec="${c}"><span class="t">${t}</span><span class="v">${N(k.porRec[c])}</span><span class="s">artículos · clic para listarlos</span></div>`).join('')}
   </div>
   <div class="dos">
-    <div class="tarjeta"><h2>ABC por frecuencia y dónde está cada clase</h2><table class="tabla"><thead><tr><th>Clase</th><th class="num">Artículos</th><th class="num">% líneas</th><th class="num">U. en picking</th><th class="num">de ellas en zona dorada</th><th class="num">U. en reserva</th></tr></thead><tbody>
+    <div class="tarjeta"><h2>ABC por frecuencia y dónde está cada clase</h2><table class="tabla"><thead><tr><th>Clase</th><th class="num">Artículos</th><th class="num">% líneas</th><th class="num">Unidades en picking</th><th class="num">de ellas en zona dorada</th><th class="num">Unidades en reserva</th></tr></thead><tbody>
       ${abcRes.map(r => `<tr class="clic" data-abc="${r.c}"><td><span class="etq abc${r.c}">${esc(NOM_ABC[r.c])}</span></td><td class="num">${N(r.n)}</td><td class="num">${r.c === 'F' || r.c === 'P' ? '—' : pct(r.l, S.totL)}</td><td class="num">${N(r.qp)}</td><td class="num">${pct(r.qd, r.qp)}</td><td class="num">${N(r.qr)}</td></tr>`).join('')}</tbody></table>
       <div class="nota-mini">Un buen slotting tiene los A casi 100 % en zona dorada y pocas unidades C / sin venta ocupándola.</div></div>
     <div class="tarjeta"><h2>Zona × tipo de estiba · uniproducto y multiproducto</h2>
       <div class="filtros"><label>Zona<select id="spZona"><option value="">Todas</option>${[...new Set(S.matriz.map(x => x.zona))].map(z => `<option>${esc(z)}</option>`).join('')}</select></label></div>
-      <div class="envoltura-tabla" style="max-height:360px"><table class="tabla compacta"><thead><tr><th>Zona</th><th>Tipo de estiba</th><th class="num">Definidas</th><th class="num">Ocupadas</th><th class="num">Uni</th><th class="num">Multi</th><th class="num">Ref.</th><th class="num">Unidades</th><th class="num">% u. A</th><th class="num">% u. C+sin venta</th><th class="num">Llenado mediano</th></tr></thead><tbody>
+      <div class="envoltura-tabla" style="max-height:360px"><table class="tabla compacta"><thead><tr><th>Zona</th><th>Tipo de estiba</th><th class="num">Definidas</th><th class="num">Ocupadas</th><th class="num">Uniproducto</th><th class="num">Multiproducto</th><th class="num">Artículos distintos</th><th class="num">Unidades</th><th class="num">% u. A</th><th class="num">% u. C+sin venta</th><th class="num">Llenado mediano</th></tr></thead><tbody>
       ${filasM.map(x => { const qa = x.qAbc; return `<tr class="clic" data-zona="${esc(x.zona)}" data-estiba="${esc(x.estiba)}"><td>${esc(x.zona)}</td><td>${esc(x.estiba)}</td><td class="num">${N(x.def)}</td><td class="num">${pct(x.con, x.def)}</td><td class="num">${N(x.uni)}</td><td class="num">${N(x.multi)}</td><td class="num">${N(x.nRefs)}</td><td class="num">${N(x.q)}</td><td class="num">${pct(qa.A, x.q)}</td><td class="num">${pct(qa.C + qa.S, x.q)}</td><td class="num">${x.llenMed == null ? '—' : N(x.llenMed, nf0) + ' %'}</td></tr>`; }).join('')}</tbody></table></div>
       <div class="nota-mini">Llenado = volumen ERP de lo guardado ÷ ancho × largo × alto del maestro. Clic en una fila para ver sus artículos.</div></div>
   </div>
@@ -898,7 +898,7 @@ export async function abrirItem(i) {
   <h3>Antigüedad de las existencias</h3><div class="pares">${par('Edad máxima', N(it.edad_max) + ' d')}${par('Edad mínima', N(it.edad_min) + ' d')}${par('Promedio ponderado', N(it.edad_prom, nf0) + ' d')}${par(`Unidades ≥ ${P.umbralAntig} d`, N(it.qAnt))}${par('Con FIFO como alternativa', N(it.q_fifo) + ' u')}${par('Con fecha de caducidad', it.q_cad ? `${N(it.q_cad)} u · ${it.venc_min < 0 ? 'vencido hace ' + N(-it.venc_min) + ' d' : 'vence en ' + N(it.venc_min) + ' d'}` : 'Sin control de caducidad')}${par('Vencidas al corte', N(it.q_vencido) + ' u')}${par('Último movimiento', it.mov_min == null ? '—' : 'hace ' + N(it.mov_min) + ' d')}${par('Días de inventario', it.diasInv == null ? '—' : N(it.diasInv, nf0) + ' d')}${par('Sin fecha válida', N(it.q_sin_fecha) + ' u')}</div>
   ${barras(m.rangos_edad.map((t, k) => ({ t: t + ' d', v: it['r' + k], c: colores[k] })), it.exist)}
   <h3>Partidas por ubicación (${N(ds.length)}) <span class="enlace" id="cjMapa">Ver todas en el mapa 3D</span></h3>
-  <div class="envoltura-tabla" style="max-height:340px"><table class="tabla compacta"><thead><tr><th>Ubicación</th><th>Zona · estiba</th><th>LPN</th><th class="num">Cant.</th><th>Estado</th><th class="num">Edad (d)</th><th>Base</th></tr></thead><tbody>
+  <div class="envoltura-tabla" style="max-height:340px"><table class="tabla compacta"><thead><tr><th>Ubicación</th><th>Zona · estiba</th><th>LPN</th><th class="num">Cantidad</th><th>Estado</th><th class="num">Edad (d)</th><th>Base</th></tr></thead><tbody>
   ${ds.slice(0, 400).map(d => `<tr><td><span class="enlace" data-u="${esc(E.ubic.cod[E.det.u[d]])}">${esc(E.ubic.cod[E.det.u[d]])}</span></td><td class="nota-mini">${esc(E.slot.ub[E.det.u[d]].zona)}${E.slot.ub[E.det.u[d]].dorada ? ' · dorada' : ''}<br>${esc(E.slot.ub[E.det.u[d]].estiba)}</td><td>${esc(E.det.l[d])}</td><td class="num">${N(E.det.q[d])}</td><td>${esc(m.estados[E.det.e[d]])}${E.det.r[d] ? ' · retención' : ''}</td><td class="num">${N(E.det.ed[d])}</td><td>${['Recepción', 'FIFO (alternativa)', 'Sin fecha válida'][E.det.b[d]]}${E.det.f[d] ? ' ' + fechaCorta(E.det.f[d]) : ''}</td></tr>`).join('')}</tbody></table></div>
   ${ds.length > 400 ? `<div class="nota-mini">Se muestran las 400 partidas más antiguas de ${N(ds.length)}.</div>` : ''}`;
   $('#cajon').hidden = false;
@@ -967,3 +967,58 @@ async function iniciar() {
   E.listo = true;
 }
 iniciar();
+
+// ---- Todas las tablas: explicación al pasar el mouse por los encabezados difíciles y el mismo color para lo mismo en todo el tablero
+const GLOSARIO = {
+  'Cobertura': 'Días que alcanza lo disponible al ritmo de venta de los últimos 90 días',
+  'Días de inventario': 'Existencia total ÷ venta diaria',
+  'Exceso sobre el objetivo': 'Unidades por encima de los días de cobertura objetivo (Parámetros)',
+  '30 d vs 30 previos': 'Venta de los últimos 30 días frente a los 30 anteriores. Negativo = se vende menos',
+  'Criticidad': 'De 0 a 100: más alto, atender primero',
+  'Unidades antiguas': 'Unidades con la edad de stock antiguo o más (Parámetros)',
+  'Edad promedio (d)': 'Edad promedio ponderada por unidades',
+  'Medalla': 'Oro, plata o bronce: combina la distancia al destello asignado y la ergonomía (de la rodilla al hombro)',
+  'Medalla hoy': 'Oro, plata o bronce de la posición actual: distancia al destello asignado + ergonomía',
+  'Le toca': 'Lo que corresponde por su clase: A en oro, B en plata o mejor, C y sin venta fuera de oro',
+  'ABC': 'A: artículos que hacen el 80 % de las líneas; B: hasta el 95 %; C: el resto',
+  'ABC en su área': 'La misma clase ABC, calculada solo con los artículos de su área',
+  'Líneas 90 d': 'Veces que salió en un pedido en 90 días (frecuencia, no unidades)',
+  'Posición llena aguanta (d)': 'Días que dura la posición de picking llena antes de resurtir',
+  'Stock de picking hoy (d)': 'Días que alcanza lo que hay hoy en picking',
+  'Resurtidos / día': 'Veces por día que hay que bajar de la reserva',
+  'Probabilidad de agotarse hoy': 'Probabilidad de que el picking se acabe hoy con la venta esperada',
+  'Calificación': 'Oro ≥ 75 puntos, plata ≥ 50, bronce por debajo',
+  'Uniproducto': 'Ubicaciones con un solo artículo', 'Multiproducto': 'Ubicaciones con varios artículos',
+  'Llenado mediano': 'Porcentaje de la capacidad ocupada (mediana)',
+  'Rezago': 'Días entre la fecha del archivo y hoy',
+  'Consumo diario (ADU)': 'Unidades promedio por día', 'Variabilidad (CV)': 'Qué tanto cambia la venta día a día: más alto, más irregular',
+  'Tiempo de entrega (d)': 'Días de reposición; con * es el valor por defecto', 'Rojo': 'Colchón de seguridad (u)',
+  'Amarillo': 'Cubre la demanda durante el tiempo de entrega (u)', 'Verde': 'Tamaño de pedido (u)', 'Máximo (tope verde)': 'Rojo + amarillo + verde',
+  'Flujo neto': 'Disponible + en orden − pedidos pendientes', 'Prioridad': 'Flujo neto ÷ tope verde: más bajo, pedir primero', 'Sugerido': 'Cantidad a pedir para llegar al tope verde',
+};
+const MEDALLA_TXT = [[/^Oro/, 1], [/^Plata/, 2], [/^Bronce/, 3]];
+const COLOR_COL = {   // encabezado → color según el texto de la celda
+  Medalla: 'med', 'Medalla hoy': 'med', 'Le toca': 'med', 'Calificación': 'med',
+  'Categoría': (t) => /^Disponible$/.test(t) ? 'bien' : /Restringido/.test(t) ? 'mal' : /no vendible/.test(t) ? 'SINVTA' : /Recogido/.test(t) ? 'SOBRE' : '',
+};
+function encabezados(t) {   // texto del encabezado de cada columna, respetando rowspan/colspan
+  const res = [], ocup = [];
+  [...t.tHead.rows].forEach((r, i) => { let c = 0; for (const th of r.cells) { while (ocup[i]?.[c]) c++;
+    for (let a = 0; a < th.rowSpan; a++) for (let b = 0; b < th.colSpan; b++) { (ocup[i + a] ||= [])[c + b] = 1; if (th.colSpan === 1) res[c + b] = th; } c += th.colSpan; } });
+  return res;
+}
+function decorarTabla(t) {
+  if (!t.tHead) return;
+  const ths = encabezados(t);
+  for (const th of t.tHead.querySelectorAll('th')) { const k = th.textContent.replace(/[▾▴]/g, '').trim(); if (GLOSARIO[k] && !th.title) { th.title = GLOSARIO[k]; th.classList.add('ayuda'); }
+    if (['Rojo', 'Amarillo', 'Verde'].includes(k)) th.classList.add('z' + k); }
+  ths.forEach((th, i) => { const regla = th && COLOR_COL[th.textContent.trim()]; if (!regla) return;
+    for (const r of t.tBodies[0]?.rows || []) { const td = r.cells[i]; if (!td || td.dataset.dec || td.colSpan > 1) continue; td.dataset.dec = 1;
+      const nodo = td.firstChild; if (!nodo || nodo.nodeType !== 3) continue;   // ya trae su propia etiqueta de color
+      const tx = nodo.textContent.trim(); let cls = '';
+      if (regla === 'med') { const m = MEDALLA_TXT.find(([re]) => re.test(tx)); cls = m ? `med m${m[1]}` : /^Sin picking/.test(tx) ? 'etq mal' : ''; } else { const c = regla(tx); cls = c && 'etq ' + c; }
+      if (cls) { const s = document.createElement('span'); s.className = cls; s.textContent = tx; nodo.replaceWith(s); } } });
+}
+let decorando = 0;
+new MutationObserver(() => { if (decorando) return; decorando = requestAnimationFrame(() => { document.querySelectorAll('table.tabla').forEach(decorarTabla); decorando = 0; }); })
+  .observe(document.body, { childList: true, subtree: true });
