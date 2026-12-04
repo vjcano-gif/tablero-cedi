@@ -35,6 +35,7 @@ export const CAMPOS = {
     f_conteo: ['fecha de recuento', 'fecha de conteo', 'ultimo conteo'],
     cap_max: ['capacidad maxima', 'capacidad volumetrica', 'volumen maximo'],
     cap_tipo: ['codigo de capacidad de ubicacion', 'tipo de capacidad'],
+    asignada: ['asignacion', 'permanentemente asignado', 'ubicacion asignada', 'asignada'],
   },
   articulos: {
     sku: ['articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
@@ -60,6 +61,13 @@ export const CAMPOS = {
     qty: ['total libros', 'saldo total', 'existencia', 'cantidad', 'saldo', 'stock'],
     disp: ['saldos disponible', 'saldo disponible', 'disponible'],
   },
+  reabasto: {   // operaciones de reabastecimiento del WMS: el slotting amarrado (artículo → ubicación fija de picking con máximo y mínimo)
+    sku: ['numero de articulo', 'articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
+    ubic: ['ubicacion', 'location', 'posicion'],
+    max_u: ['maximo de unidades', 'maximo', 'max', 'capacidad'],
+    min_u: ['minimo de unidades', 'minimo', 'min', 'punto de reorden'],
+    zona_mov: ['zona de movimiento', 'codigo de zona de movimiento'],
+  },
   salidas: {
     fecha: ['f contable', 'fecha contable', 'fecha de envio', 'f/h envio', 'fecha', 'date'],
     sku: ['articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
@@ -70,7 +78,7 @@ export const CAMPOS = {
     pedido: ['nº ped', 'n° ped', 'no ped', 'nro pedido', 'numero de pedido', 'num pedido', 'pedido', 'orden de venta', 'documento'],
   },
 };
-export const REQUERIDOS = { inventario: ['sku', 'ubic', 'qty'], maestro: ['cod'], articulos: ['sku'], historial: ['sku', 'qty'], salidas: ['fecha', 'sku', 'qty'] };
+export const REQUERIDOS = { inventario: ['sku', 'ubic', 'qty'], maestro: ['cod'], articulos: ['sku'], historial: ['sku', 'qty'], reabasto: ['sku', 'ubic'], salidas: ['fecha', 'sku', 'qty'] };
 
 export const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -416,7 +424,9 @@ export async function construir(archivos, cfg, avance = () => {}) {
     const mt = archivos.maestro, filas = await leerVarios(mt, 'Leyendo ubicaciones…', avance), ord = ordenFechas(filas.slice(0, 5000).map(r => r.f_conteo));
     for (const r of filas) { const cod = txt(r.cod); if (!cod) continue; const u = U.get(cod) || { cod, con_stock: 0 };
       Object.assign(u, { area: txt(r.area) || u.area, estado_m: txt(r.estado_m), alto: cm(r.alto), largo: cm(r.largo), ancho: cm(r.ancho), acceso: txt(r.acceso), categoria: txt(r.categoria), zona_rec: txt(r.zona_rec), f_conteo: fecha(r.f_conteo, ord), en_maestro: 1,
-        cap: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e9 && (!t || t.includes('volumen')) ? c : null; })() });   // capacidad volumétrica (cm³) del WMS
+        cap: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e9 && (!t || t.includes('volumen')) ? c : null; })(),   // capacidad volumétrica (cm³) del WMS
+        capU: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e7 && (t === 'cada' || t.includes('unidad')) ? c : null; })(),   // capacidad en unidades (tipo Cada)
+        asig: verdad(r.asignada) });   // asignada a un artículo en el WMS (slotting amarrado)
       U.set(cod, u); }
     maestroInfo = { disponible: true, archivo: nombres(mt), filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
   }
@@ -462,12 +472,21 @@ export async function construir(archivos, cfg, avance = () => {}) {
   const cod = (k) => codificar(ub.map(u => u[k] ?? null));
   const [ar, arN] = cod('area'), [emC, emN] = cod('estado_m'), [acC, acN] = cod('acceso'), [euC, euN] = cod('est_ubic'), [zoC, zoN] = cod('zona'), [teC, teN] = cod('estiba');
   const ubic = { cod: ub.map(u => u.cod), zo: zoC, te: teC, eu: euC, ar, em: emC, ac: acC, m: ub.map(u => u.en_maestro ? 1 : 0),
-    h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null), cv: ub.map(u => u.cap || null) };
+    h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null), cv: ub.map(u => u.cap || null), cu: ub.map(u => u.capU || null), as: ub.map(u => u.asig ? 1 : 0) };
+  // ---------- slotting amarrado del WMS (operaciones de reabastecimiento): artículo → ubicación de picking con máximo y mínimo en unidades
+  let reab = null, reabInfo = null;
+  if (archivos.reabasto && archivos.reabasto.length) {
+    const filas = await leerVarios(archivos.reabasto, 'Leyendo operaciones de reabastecimiento…', avance); reab = { i: [], u: [], max: [], min: [], zm: [] }; let sinArt = 0, sinUb = 0;
+    for (const r of filas) { const s = txt(r.sku), c = txt(r.ubic); if (!s || !c) continue; const i = idxItem.get(s), u = idxUb.get(c);
+      if (i == null) { sinArt++; continue; } if (u == null) { sinUb++; continue; }
+      reab.i.push(i); reab.u.push(u); reab.max.push(num(r.max_u) > 0 ? num(r.max_u) : null); reab.min.push(num(r.min_u) ?? null); reab.zm.push(txt(r.zona_mov) || null); }
+    reabInfo = { archivo: nombres(archivos.reabasto), filas: filas.length, usadas: reab.i.length, sin_articulo_en_inventario: sinArt, ubicacion_desconocida: sinUb };
+  }
   const firma = `${hoy}-${Date.now().toString(36)}`;
   const meta = { generado: new Date().toLocaleString('es-CO'), firma, unidad_negocio: cfg.bodega || 'Mi bodega', hoy,
     wms: { archivo: nombres(inv), corte, rezago_dias: diasEntre(hoy, corte), evidencia_corte: 'Fecha de corte indicada al cargar el inventario', filas: crudo.length, partidas: w.length, articulos: gs.length, unidades: w.reduce((t, x) => t + x.qty, 0) },
     erp: erpInfo, ventas: { ...ventasInfo, archivos: ventasInfo.archivos || [], rezago_dias: hayV ? diasEntre(hoy, ventasInfo.corte) : null },
-    maestro: maestroInfo, pendientes: [], rechazados, calidad,
+    maestro: maestroInfo, reabasto: reabInfo, pendientes: [], rechazados, calidad,
     categorias: CATEGORIAS.map(c => ({ id: c, nombre: NOMBRE_CAT[c] })), estados: eNom, rangos_edad: RANGOS_EDAD.map(r => r[2]),
     zonas: zoN, estibas: teN, estados_ubic_wms: euN, areas: arN, estados_maestro: emN, accesos: acN,
     clasificacion: { M: gs.filter(g => !sinArticulo(g.sku)).length, F: 0, P: gs.filter(g => sinArticulo(g.sku)).length, manual: 0, regla: 'Se analizan todos los artículos del inventario con sus salidas. Sin artículo identificado: el WMS muestra un texto en vez del código (ej. “Artículos combinados”: un LPN con varios artículos sin detalle); sus unidades cuentan en la existencia y en la ocupación de la ubicación, pero no en la demanda ni en el slotting.' },
@@ -491,7 +510,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
     const resto = (cfg.flujos || []).flatMap(x => x.areas || []);
     flujos = { nombres, areas: Object.fromEntries(nombres.map(n => [n, n === 'General' ? { excepto: resto } : { solo: ((cfg.flujos || []).find(x => x.nombre === n) || {}).areas || [] }])),
       prefijos: Object.fromEntries((cfg.flujos || []).map(x => [x.nombre, x.prefijos])), porItem }; }
-  return { paquete: { meta, items, ubic, det, flujos }, diarias, historial };
+  return { paquete: { meta, items, ubic, det, flujos, reab }, diarias, historial };
 }
 
 // ---------------------------------------------------------------- mensajes del hilo principal

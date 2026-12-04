@@ -4,7 +4,7 @@ import { crearMapa } from './mapa.js';
 import { instalarCarga } from './carga.js';
 import { crearDDMRP } from './ddmrp.js';
 import { instalarAyuda } from './ayuda.js';
-import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, capacidadSlotting, bajadaPreventiva, tamanoSugerido, areaDeCod, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
+import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, capacidadSlotting, ubicacionIdeal, bajadaPreventiva, tamanoSugerido, areaDeCod, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
@@ -38,7 +38,7 @@ async function cargar() {
   const r = await fetch('/api/datos');
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'No hay datos'); }
   const j = await r.json();
-  E.meta = j.meta; E.det = j.det; E.ubic = j.ubic; E.firma = j.meta.firma; E.paqFlujos = j.flujos || null; E.cacheFlujo = {};
+  E.meta = j.meta; E.det = j.det; E.ubic = j.ubic; E.firma = j.meta.firma; E.paqFlujos = j.flujos || null; E.reab = j.reab || null; E.cacheFlujo = {};
   const c = j.items, n = c.sku.length, claves = Object.keys(c);
   E.items = Array.from({ length: n }, (_, i) => { const o = { idx: i }; for (const k of claves) o[k] = c[k][i]; return o; });
   E.detPorItem = Array.from({ length: n }, () => []);
@@ -456,9 +456,9 @@ function tarjetaCapacidad(C) {
     <div class="kpis">
       <div class="kpi azul"><span class="t">Posiciones de picking instaladas</span><span class="v">${N(t.inst)}</span><span class="s">oro ${N(t.oro)} · plata ${N(t.plata)} · bronce ${N(t.bronce)}${t.sinCal ? ' · sin calificar ' + N(t.sinCal) : ''}</span></div>
       <div class="kpi violeta"><span class="t">Requeridas por el slotting</span><span class="v">${N(t.req)}</span><span class="s">A ${N(t.reqA)} · B ${N(t.reqB)} · C y nuevos ${N(t.reqC)}</span></div>
-      <div class="kpi ${C.balance < 0 ? 'rojo' : 'verde'}"><span class="t">Balance</span><span class="v">${C.balance < 0 ? '−' : '+'}${N(Math.abs(C.balance))}</span><span class="s">${N(t.vacias)} vacías + ${N(C.liberables)} ocupadas solo por sin venta${C.liberables ? ' (liberables)' : ''} − ${N(Math.max(0, t.req - t.ocupVenta))} que faltan por ocupar</span></div>
+      <div class="kpi ${C.balance < 0 ? 'rojo' : 'verde'}"><span class="t">Balance</span><span class="v">${C.balance < 0 ? '−' : '+'}${N(Math.abs(C.balance))}</span><span class="s">${N(t.vacias)} sin stock hoy + ${N(C.liberables)} ocupadas solo por sin venta${C.liberables ? ' (liberables)' : ''} − ${N(Math.max(0, t.req - t.ocupVenta))} que faltan por ocupar</span></div>
       <div class="kpi ambar"><span class="t">Por medalla</span><span class="v">${sig(C.oroBal)} oro</span><span class="s">oro vs A: ${sig(C.oroBal)} · oro + plata vs A + B: ${sig(C.plataBal)}</span></div></div>
-    <details><summary>Por área</summary><table class="tabla compacta"><thead><tr><th>Área</th><th class="num">Instaladas</th><th class="num">Oro</th><th class="num">Plata</th><th class="num">Bronce</th><th class="num">Con venta</th><th class="num">Solo sin venta</th><th class="num">Vacías</th><th class="num">Requeridas</th><th class="num">A</th><th class="num">B</th><th class="num">C y nuevos</th></tr></thead><tbody>
+    <details><summary>Por área</summary><table class="tabla compacta"><thead><tr><th>Área</th><th class="num">Instaladas</th><th class="num">Oro</th><th class="num">Plata</th><th class="num">Bronce</th><th class="num">Con venta</th><th class="num">Solo sin venta</th><th class="num">Sin stock</th><th class="num">Requeridas</th><th class="num">A</th><th class="num">B</th><th class="num">C y nuevos</th></tr></thead><tbody>
       ${C.porArea.map(x => `<tr><td>${esc(x.area)}</td><td class="num">${N(x.inst)}</td><td class="num">${N(x.oro)}</td><td class="num">${N(x.plata)}</td><td class="num">${N(x.bronce)}</td><td class="num">${N(x.ocupVenta)}</td><td class="num">${N(x.ocupSinVenta)}</td><td class="num">${N(x.vacias)}</td><td class="num"><b>${N(x.req)}</b></td><td class="num">${N(x.reqA)}</td><td class="num">${N(x.reqB)}</td><td class="num">${N(x.reqC)}</td></tr>`).join('')}</tbody></table></details>
     <div class="nota-mini">Instaladas: posiciones de las zonas de picking (picking, picking a todo nivel y Modula) dibujadas en el gemelo, sin las bloqueadas. Requeridas: 1 por artículo que debe estar en picking según la regla (A, B, C con venta y nuevos), o más si con su cara de hoy no aguanta ${E.P.diasCaraMin} días de venta (máximo ${E.P.maxUbicPicking}). A pide oro, B plata o mejor, C bronce. Es un conteo de posiciones, no de volumen: una posición grande cuenta igual que una pequeña.</div></div>`;
 }
@@ -501,8 +501,9 @@ function vistaFlujo(n) {
   const F = E.paqFlujos, pi = F.porItem[n], ar = F.areas[n] || {}, dentro = (a) => ar.solo ? ar.solo.includes(a) : !(ar.excepto || []).includes(a);
   const items = E.items.map((it, i) => ({ ...it, v30: pi.v30[i], v90: pi.v90[i], vprev30: pi.vprev30[i], l30: pi.l30[i], l90: pi.l90[i], cv90: pi.cv90[i] }));
   const zonas = [...E.meta.zonas]; let io = zonas.indexOf('Otra / sin zona'); if (io < 0) { io = zonas.length; zonas.push('Otra / sin zona'); }
-  const zo = E.ubic.zo.map((z, u) => dentro(areaDeCod(E.ubic.cod[u])) ? z : io);   // fuera de sus áreas: no cuenta para este slotting
-  return { ...E, items, ubic: { ...E.ubic, zo }, meta: { ...E.meta, zonas } };
+  const fuera = E.ubic.zo.map((z, u) => !dentro(areaDeCod(E.ubic.cod[u])) && ZONAS_PICKING.includes(E.meta.zonas[z]));   // el picking fuera de sus áreas no cuenta; la reserva es de todos
+  const zo = E.ubic.zo.map((z, u) => fuera[u] ? io : z);
+  return { ...E, items, ubic: { ...E.ubic, zo, fuera }, meta: { ...E.meta, zonas } };
 }
 function slottingDelFlujo() {
   const n = E.paqFlujos ? (E.flujoSlot && E.paqFlujos.porItem[E.flujoSlot] ? E.flujoSlot : 'General') : null, cal = E.mapa.st.cal;
@@ -521,7 +522,7 @@ function selectorFlujo(n) {
 function tarjetaTamano(T) {
   const k = T.cuenta, cm3 = (v) => v == null ? '—' : v >= 1e6 ? N(v / 1e6, nf2) + ' m³' : N(v / 1000, nf0) + ' L';
   const NOMV = { pequena: ['Pequeña', '#c92a2a'], adecuada: ['Adecuada', '#2b8a3e'], grande: ['Grande para lo que vende', '#1c7ed6'] };
-  return `<div class="tarjeta"><h2>Tamaño de ubicación sugerido (capacidad volumétrica y cajas)</h2>
+  return `<div class="tarjeta"><h2>Tamaño de ubicación sugerido (capacidad en unidades y cajas)</h2>
     <div class="nota-mini">Para cada artículo con venta y posición de picking: su caja = unidades por caja × volumen unitario. Necesita cajas para ${E.P.diasCaraMin} a ${E.P.diasCaraMax} días de venta. La ubicación sugerida es la de menor capacidad (de las que hay en picking) donde caben las cajas de ${E.P.diasCaraMin} días, con ${E.P.aprovecha} % del volumen aprovechable. Capacidad de la ubicación: la volumétrica del WMS; si no viene, alto × largo × ancho.</div>
     <div class="kpis"><div class="kpi rojo"><span class="t">Ubicación pequeña</span><span class="v">${N(k.pequena)}</span><span class="s">no caben las cajas de ${E.P.diasCaraMin} días</span></div>
       <div class="kpi verde"><span class="t">Adecuada</span><span class="v">${N(k.adecuada)}</span><span class="s">artículos</span></div>
@@ -529,9 +530,9 @@ function tarjetaTamano(T) {
       <div class="kpi"><span class="t">Sin dato</span><span class="v">${N(k.sinDato)}</span><span class="s">sin volumen del artículo o de la ubicación</span></div></div>
     <details><summary>Tamaños de ubicación de picking que hay (${N(T.tamanos.length)})</summary><table class="tabla compacta"><thead><tr><th class="num">Capacidad</th><th class="num">Posiciones</th><th class="num">Vacías</th></tr></thead><tbody>
       ${T.tamanos.map(t => `<tr><td class="num">${cm3(t.vol)}</td><td class="num">${N(t.total)}</td><td class="num">${N(t.libres)}</td></tr>`).join('')}</tbody></table></details>
-    <div class="envoltura-tabla" style="max-height:380px"><table class="tabla compacta"><thead><tr><th>Artículo</th><th>Clase</th><th class="num">Venta/día</th><th class="num">Und/caja</th><th class="num">Caja</th><th>Ubicación hoy</th><th class="num">Capacidad hoy</th><th class="num">Cajas hoy</th><th class="num">Cajas necesarias</th><th class="num">Tamaño sugerido</th><th class="num">Cajas</th><th class="num">Vacías de ese tamaño</th><th>Veredicto</th></tr></thead><tbody>
+    <div class="envoltura-tabla" style="max-height:380px"><table class="tabla compacta"><thead><tr><th>Artículo</th><th>Clase</th><th class="num">Venta/día</th><th class="num">Und/caja</th><th class="num">Caja</th><th>Ubicación hoy</th><th class="num">Capacidad hoy (unidades)</th><th class="num">Cajas hoy</th><th class="num">Necesita (unidades / cajas)</th><th class="num">Tamaño sugerido</th><th class="num">Le caben (unidades / cajas)</th><th class="num">Vacías de ese tamaño</th><th>Veredicto</th></tr></thead><tbody>
       ${T.filas.slice(0, 300).map(x => { const it = E.items[x.i]; return `<tr class="clic" data-tm="${x.i}"><td><b>${esc(it.sku)}</b><br><span class="nota-mini">${esc((it.desc || '').slice(0, 36))}</span></td><td>${esc(x.abc)}</td><td class="num">${N(x.media, nf1)}</td><td class="num">${N(x.uCaja)}</td><td class="num">${cm3(x.vCaja)}</td>
-        <td>${enlU(x.u)}</td><td class="num">${cm3(x.volHoy)}</td><td class="num">${N(x.cajasHoy)}</td><td class="num">${N(x.cajasMin)}–${N(x.cajasMax)}</td><td class="num">${cm3(x.volSug)}</td><td class="num">${N(x.cajasSug)}</td><td class="num">${N(x.libresSug)}</td>
+        <td>${enlU(x.u)}</td><td class="num"><b>${N(x.uHoy)} u</b><br><span class="nota-mini">${x.wms ? 'capacidad del WMS' : cm3(x.volHoy)}</span></td><td class="num">${N(x.cajasHoy)}</td><td class="num">${N(x.uMin)}–${N(x.uMax)} u<br><span class="nota-mini">${N(x.cajasMin)}–${N(x.cajasMax)} cajas</span></td><td class="num">${cm3(x.volSug)}</td><td class="num">${x.uSug == null ? '—' : `${N(x.uSug)} u<br><span class="nota-mini">${N(x.cajasSug)} cajas</span>`}</td><td class="num">${N(x.libresSug)}</td>
         <td><b style="color:${NOMV[x.veredicto][1]}">${NOMV[x.veredicto][0]}</b></td></tr>`; }).join('')}</tbody></table></div>
     <div class="fila botones"><button id="tmCsv">Exportar (${N(T.filas.length)})</button></div></div>`;
 }
@@ -539,17 +540,97 @@ function enlazarTamano(T) {
   document.querySelectorAll('[data-tm]').forEach(tr => tr.onclick = (e) => { if (e.target.closest('[data-ub]')) return; abrirItem(+tr.dataset.tm); });
   const b = $('#tmCsv'); if (!b) return;
   b.onclick = () => { const q = (x) => x == null ? '' : typeof x === 'number' ? String(Math.round(x * 100) / 100).replace('.', ',') : /[";\n]/.test(x) ? '"' + String(x).replace(/"/g, '""') + '"' : x;
-    const l = [['Artículo', 'Descripción', 'Clase', 'Venta diaria', 'Unidades por caja', 'Volumen caja cm3', 'Ubicación hoy', 'Capacidad hoy cm3', 'Cajas que caben hoy', 'Cajas mínimas', 'Cajas máximas', 'Capacidad sugerida cm3', 'Cajas que caben', 'Vacías de ese tamaño', 'Veredicto'].join(';'),
-      ...T.filas.map(x => { const it = E.items[x.i]; return [it.sku, it.desc, x.abc, x.media, x.uCaja, x.vCaja, E.ubic.cod[x.u], x.volHoy, x.cajasHoy, x.cajasMin, x.cajasMax, x.volSug, x.cajasSug, x.libresSug, x.veredicto].map(q).join(';'); })];
+    const l = [['Artículo', 'Descripción', 'Clase', 'Venta diaria', 'Unidades por caja', 'Volumen caja cm3', 'Ubicación hoy', 'Capacidad hoy unidades', 'Capacidad del WMS', 'Capacidad hoy cm3', 'Cajas que caben hoy', 'Unidades mínimas', 'Unidades máximas', 'Cajas mínimas', 'Cajas máximas', 'Capacidad sugerida cm3', 'Unidades que caben', 'Cajas que caben', 'Vacías de ese tamaño', 'Veredicto'].join(';'),
+      ...T.filas.map(x => { const it = E.items[x.i]; return [it.sku, it.desc, x.abc, x.media, x.uCaja, x.vCaja, E.ubic.cod[x.u], x.uHoy, x.wms ? 'Sí' : 'No', x.volHoy, x.cajasHoy, x.uMin, x.uMax, x.cajasMin, x.cajasMax, x.volSug, x.uSug, x.cajasSug, x.libresSug, x.veredicto].map(q).join(';'); })];
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + l.join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = `tamano_ubicacion_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
 }
 
+// ---- Hoy frente al slotting propuesto y ubicación ideal de cada artículo (ABC del flujo y ABC dentro de su área)
+const LE_TOCA = ['—', 'Oro', 'Plata o mejor', 'Fuera de oro'];
+function tarjetaIdeal(I, C, c, Ah, Q) {
+  const r = I.res, t = C.tot, fila = (nom, h, d, nota = '') => `<tr><td>${nom}${nota ? `<br><span class="nota-mini">${nota}</span>` : ''}</td><td class="num"><b>${h}</b></td><td class="num"><b>${d}</b></td></tr>`;
+  const areas = [...new Set(I.filas.map(f => f.area))].sort((a, b) => String(a).localeCompare(String(b)));
+  return `<div class="tarjeta"><h2>Hoy frente al slotting propuesto</h2>
+    <table class="tabla compacta" style="max-width:820px"><thead><tr><th>Indicador</th><th class="num">Hoy</th><th class="num">Si se ejecutan las tareas</th></tr></thead><tbody>
+      ${fila('Posiciones de picking en el plano', N(t.inst), N(t.inst), `${N(t.inst - t.vacias)} con stock · ${N(t.vacias)} sin stock hoy (están creadas pero no tienen unidades)`)}
+      ${fila('Posiciones con artículo asignado en el WMS', N(r.asig), '—', r.asig ? `${N(r.asigSin)} asignadas y sin stock · viene de la columna “Asignación” del maestro de ubicaciones` : 'El maestro de ubicaciones no trae la columna de asignación')}
+      ${fila('Artículos A fuera de oro', N(r.aFuera[0]), N(r.aFuera[1]), 'sin ninguna posición de picking oro (incluye los A que solo están en reserva)')}
+      ${fila('Artículos B sin plata u oro', N(r.bFuera[0]), N(r.bFuera[1]))}
+      ${fila('Artículos con venta sin posición de picking', N(r.sinPick[0]), N(r.sinPick[1]), 'caen en pedidos y hay que bajarlos de la reserva')}
+      ${fila('Posiciones oro ocupadas por C o sin venta', N(r.oroCS[0]), N(r.oroCS[1]))}
+      ${fila('Resurtidos de picking al día', N(c.resurt), N(Math.max(0, c.resurt - Ah.resDia)), 'estimado con la venta promedio de 90 días y la capacidad de cada posición')}
+      ${fila('Artículos en la medalla que les toca', `${N(r.bien[0])} de ${N(r.conRegla)}`, `${N(r.bien[1])} de ${N(r.conRegla)}`)}
+      ${fila('Tareas para llegar al propuesto', '—', N(Q.tareas.length))}
+    </tbody></table>
+    <div class="nota-mini">“Si se ejecutan las tareas” cuenta solo las tareas que encontraron destino; las que dicen “no hay ubicación” siguen igual.</div>
+    ${r.wms ? `<h3 style="margin-top:14px">Slotting configurado hoy en el WMS (operaciones de reabastecimiento) frente al ideal</h3>
+    <table class="tabla compacta" style="max-width:820px"><tbody>
+      ${[['Artículos con ubicación de picking amarrada en el WMS', N(r.wms.n)], ['En la medalla que les toca', `${N(r.wms.bien)} de ${N(r.wms.conRegla)} (${r.wms.conRegla ? N(100 * r.wms.bien / r.wms.conRegla, nf0) : 0} %)`],
+        ['Artículos A amarrados fuera de oro', N(r.wms.aMal)], ['Con venta y sin slotting en el WMS', N(r.wms.ventaSin), 'cada pedido de ellos se surte sin ubicación fija de picking'],
+        ['Amarrados y sin venta en 90 días', N(r.wms.sinVenta), 'ocupan una posición fija que no se usa'], [`Máximo del WMS menor a ${E.P.diasCaraMin} días de venta`, N(r.wms.corto), 'se quedan sin stock antes del resurtido: subir el máximo o cambiar de ubicación'],
+        ['Con existencia de picking en otra ubicación distinta a la amarrada', N(r.wms.fuera)], ['Amarrados a una ubicación que no es zona de picking', N(r.wms.noPick)]]
+        .map(([a, b, c]) => `<tr><td>${a}${c ? `<br><span class="nota-mini">${c}</span>` : ''}</td><td class="num"><b>${b}</b></td></tr>`).join('')}</tbody></table>
+    <div class="nota-mini">El máximo de unidades del reabastecimiento se usa como la capacidad real de esa ubicación para ese artículo. En la lista de abajo, la columna “Slotting WMS” muestra la ubicación amarrada; use el filtro de estado para ver solo las que no cumplen.${E.meta.reabasto && E.meta.reabasto.sin_articulo_en_inventario ? ` ${N(E.meta.reabasto.sin_articulo_en_inventario)} filas del reabastecimiento son de artículos sin existencia hoy en el WMS: no se evalúan.` : ''}${E.paqFlujos ? ' Se cuenta solo lo amarrado en las áreas de este flujo.' : ''}</div>` : `<div class="nota-mini">Para comparar con el slotting que tiene configurado hoy el WMS, conecte el archivo de operaciones de reabastecimiento en “Conectar fuentes”.</div>`}
+    <h3 style="margin-top:14px">Ubicación ideal de cada artículo</h3>
+    <div class="nota-mini">A → oro, B → plata o mejor, C y sin venta → fuera de oro (bronce o reserva). “ABC en su área”: el ABC calculado solo con los artículos del área donde está su posición principal, para saber a qué darle prioridad en cada área. La capacidad es de la posición principal (la de más unidades), en unidades${E.ubic.cu && E.ubic.cu.some(x => x) ? ' (la del WMS cuando la ubicación es por unidades; si no, por volumen)' : ' (por volumen)'} y en cajas.</div>
+    <div class="filtros"><label>Área<select id="uiArea"><option value="">Todas</option>${areas.map(a => `<option>${esc(a)}</option>`).join('')}</select></label>
+      <label>ABC del flujo<select id="uiAbc"><option value="">Todos</option>${['A', 'B', 'C', 'S'].map(x => `<option value="${x}">${x === 'S' ? 'Sin venta' : x}</option>`).join('')}</select></label>
+      <label>ABC en su área<select id="uiAbcA"><option value="">Todos</option>${['A', 'B', 'C'].map(x => `<option>${x}</option>`).join('')}</select></label>
+      <label>Estado<select id="uiEst"><option value="">Todos</option><option value="mal">Solo los que hay que corregir</option><option value="bien">Solo los que están bien</option>${r.wms ? '<option value="wmsMal">Slotting del WMS fuera de su medalla</option><option value="sinWms">Con venta y sin slotting en el WMS</option><option value="corto">Máximo del WMS corto</option><option value="wmsSV">Amarrados sin venta</option>' : ''}</select></label>
+      <label>Buscar<input id="uiTexto" type="search" placeholder="Artículo o descripción"></label></div>
+    <div id="uiTabla"></div></div>`;
+}
+function celdaWms(f) {
+  const w = f.wms; if (!w) return f.l90 > 0 ? '<span class="etq mal">Sin slotting</span>' : '<span class="sf">—</span>';
+  return `${enlU(w.u)}${w.n > 1 ? ` <span class="nota-mini">+${w.n - 1}</span>` : ''} ${medH(w.med)}<br><span class="nota-mini">máx ${w.max == null ? '—' : N(w.max) + ' u'}${w.min ? ' · mín ' + N(w.min) : ''}</span>
+    ${w.bien === false ? '<span class="etq mal">Fuera de su medalla</span>' : w.bien ? '<span class="etq bien">Bien</span>' : ''}${w.corto ? '<span class="etq mal">Máximo corto</span>' : ''}${w.fuera ? '<span class="etq">Stock en otra ubicación</span>' : ''}${f.abc === 'S' ? '<span class="etq">Sin venta</span>' : ''}`;
+}
+function enlazarIdeal(I) {
+  const F = E.filtros.ideal || (E.filtros.ideal = { area: '', abc: '', abcA: '', est: 'mal', texto: '', lim: 200 });
+  const pintar = () => {
+    const tx = F.texto.trim().toLowerCase();
+    const L = I.filas.filter(f => (!F.area || f.area === F.area) && (!F.abc || f.abc === F.abc) && (!F.abcA || f.abcArea === F.abcA) && (!F.est || ({ mal: f.bien === false, bien: f.bien === true, wmsMal: !!f.wms && f.wms.bien === false, sinWms: f.l90 > 0 && !f.wms, corto: !!f.wms && f.wms.corto, wmsSV: !!f.wms && f.abc === 'S' })[F.est]) && (!tx || E.items[f.i].buscable.includes(tx)));
+    const vis = L.slice(0, F.lim);
+    $('#uiTabla').innerHTML = `<div class="envoltura-tabla" style="max-height:60vh"><table class="tabla compacta"><thead><tr><th>Área</th><th>Artículo</th><th>ABC</th><th>ABC en su área</th><th class="num">Líneas 90 d</th><th>Posición hoy</th><th>Medalla hoy</th><th class="num">Capacidad</th><th>Le toca</th><th>Estado</th>${I.res.wms ? '<th>Slotting WMS</th>' : ''}<th>Qué hacer</th></tr></thead><tbody>
+      ${vis.map(f => { const it = E.items[f.i], t = f.tarea; return `<tr class="clic" data-i="${f.i}"><td>${esc(f.area)}</td><td><b>${esc(it.sku)}</b><br><span class="nota-mini">${esc((it.desc || '').slice(0, 40))}</span></td>
+        <td><span class="etq abc${f.abc}">${f.abc === 'S' ? 'Sin venta' : f.abc}</span></td><td>${f.rkArea ? `<span class="etq abc${f.abcArea}">${f.abcArea}</span> <span class="nota-mini">#${N(f.rkArea)}</span>` : '—'}</td><td class="num">${N(f.l90)}</td>
+        <td>${f.u == null ? '—' : enlU(f.u)}${f.pick ? '' : ' <span class="nota-mini">(solo reserva)</span>'}</td><td>${f.pick ? medH(f.med) : '<span class="sf">Sin picking</span>'}</td>
+        <td class="num">${f.cap == null ? '—' : f.capEst ? '<span class="sf">sin medidas</span>' : `${N(f.cap)} u${f.cajas != null ? `<br><span class="nota-mini">${N(f.cajas)} cajas</span>` : ''}`}</td>
+        <td>${LE_TOCA[f.ideal]}</td><td>${f.bien == null ? '—' : f.bien ? '<span class="etq bien">Bien</span>' : '<span class="etq mal">Corregir</span>'}</td>${I.res.wms ? `<td>${celdaWms(f)}</td>` : ''}
+        <td>${t ? `${TAREAS[t.tipo][0]}${t.a != null ? ` → ${enlU(t.a)} ${medH(t.medDesp)}` : ''}` : f.bien === false ? '<span class="nota-mini">Sin destino libre en el área</span>' : ''}</td></tr>`; }).join('') || '<tr><td colspan="12" class="vacio">Sin artículos con este filtro</td></tr>'}</tbody></table></div>
+      <div class="pie-tabla"><span>${N(vis.length)} de ${N(L.length)} artículos${L.length > F.lim ? ' · <span class="enlace" id="uiMas">mostrar 500 más</span>' : ''}</span><button id="uiExp">Exportar los ${N(L.length)} a CSV</button></div>`;
+    $('#uiTabla').querySelectorAll('tr.clic').forEach(tr => tr.onclick = (e) => { if (!e.target.closest('[data-ub]')) abrirItem(+tr.dataset.i); }); enlazarUbic($('#uiTabla'));
+    const mas = $('#uiMas'); if (mas) mas.onclick = () => { F.lim += 500; pintar(); };
+    $('#uiExp').onclick = () => exportarIdeal(L);
+  };
+  for (const [id, k] of [['uiArea', 'area'], ['uiAbc', 'abc'], ['uiAbcA', 'abcA'], ['uiEst', 'est']]) { $('#' + id).value = F[k]; $('#' + id).onchange = e => { F[k] = e.target.value; F.lim = 200; pintar(); }; }
+  $('#uiTexto').value = F.texto; $('#uiTexto').oninput = e => { F.texto = e.target.value; clearTimeout(enlazarIdeal.t); enlazarIdeal.t = setTimeout(() => { F.lim = 200; pintar(); }, 200); };
+  pintar();
+}
+function exportarIdeal(L) {
+  const q = (x) => { if (x == null) return ''; const s = String(x); return /[";\n]/.test(s) && !s.startsWith('="') ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const cu = (u) => u == null ? '' : `="${E.ubic.cod[u]}"`;
+  const lin = ['Área;Artículo;Descripción;ABC;ABC en su área;Puesto en su área;Líneas 90 d;Posición hoy;Tipo;Medalla hoy;Capacidad (u);Capacidad (cajas);Le toca;Estado;Slotting WMS;Medalla WMS;Máximo WMS (u);Mínimo WMS (u);Estado slotting WMS;Máximo corto;Tarea;Destino;Medalla destino'];
+  for (const f of L) { const it = E.items[f.i], t = f.tarea;
+    lin.push([f.area, `="${it.sku}"`, it.desc, f.abc, f.abcArea, f.rkArea, f.l90, cu(f.u), f.pick ? 'Picking' : 'Solo reserva', f.pick ? NOM_MED[f.med || 0] : '', f.capEst ? '' : f.cap, f.cajas, LE_TOCA[f.ideal], f.bien == null ? '' : f.bien ? 'Bien' : 'Corregir',
+      f.wms ? cu(f.wms.u) : '', f.wms ? NOM_MED[f.wms.med || 0] : '', f.wms ? f.wms.max : '', f.wms ? f.wms.min : '', f.wms ? (f.wms.bien == null ? '' : f.wms.bien ? 'Bien' : 'Fuera de su medalla') : (f.l90 > 0 ? 'Sin slotting' : ''), f.wms && f.wms.corto ? 'Sí' : '',
+      t ? TAREAS[t.tipo][0] : '', t ? cu(t.a) : '', t && t.a != null ? NOM_MED[t.medDesp || 0] : ''].map(q).join(';')); }
+  const bl = new Blob(['\ufeff' + lin.join('\r\n')], { type: 'text/csv;charset=utf-8' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(bl); a.download = `ubicacion_ideal_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function tablaBandas() {   // zona dorada (SST) por área: vacío = la general
+  const B = E.P.bandas || {}, areas = [...new Set(E.slot.ub.filter(r => r.pick && r.enPlano).map(r => areaDeCod(E.ubic.cod[r.u])))].sort((a, b) => String(a).localeCompare(String(b)));
+  const inp = (a, k, paso = 0.05) => `<input type="number" step="${paso}" min="0" data-banda="${esc(a)}" data-k="${k}" value="${(B[a] || {})[k] || ''}" placeholder="${E.P[k] ?? 0}" style="width:70px">`;
+  return `<details${Object.keys(B).length ? ' open' : ''}><summary>Zona dorada y alto de la viga por área (SST)</summary>
+    <div class="nota-mini">Deje vacío para usar la general (rodilla ${E.P.rodilla} m, hombro ${E.P.hombro} m). Sirve para áreas con piso elevado, plataformas o estanterías de otra altura. El alto de la viga se suma al alto de cada nivel para estimar a qué altura queda la base de la ubicación (sin dato: 0 cm). El largo de la viga (frente del módulo) se cambia en Mapa 3D → Distribución física → medidas por área, o por rango de racks en la remodulación. Al recalcular cambian las medallas del plano y el slotting.</div>
+    <table class="tabla compacta" style="max-width:520px"><thead><tr><th>Área</th><th>Rodilla (m)</th><th>Hombro (m)</th><th>Alto de la viga (cm)</th></tr></thead><tbody>${areas.map(a => `<tr><td><b>${esc(a)}</b></td><td>${inp(a, 'rodilla')}</td><td>${inp(a, 'hombro')}</td><td>${inp(a, 'viga', 1)}</td></tr>`).join('')}</tbody></table></details>`;
+}
 async function vSlotting() {
   const v = $('#v-slotting');
   if (!E.mapa.st.cal) { v.innerHTML = '<div class="tarjeta">Calculando las medallas del plano…</div>'; await E.mapa.asegurarModelo(); if (E.vista !== 'slotting') return; }
   if (E.slot.fmt !== firmaFormato()) recalcular();   // el slotting se calculó antes de leer el formato de códigos de la bodega
   const { EF, S, Q, n: flujo } = slottingDelFlujo(), P = E.P, k = S.kpi, c = k.cob, T = Q.total, m = E.meta;
-  const F = E.filtros.tareas || (E.filtros.tareas = { tipo: '', area: '', zona: '', texto: '', ver: 'az', lim: 100 });
+  const F = E.filtros.tareas || (E.filtros.tareas = { tipos: [], area: '', zona: '', texto: '', ver: 'az', lim: 100 });
   const pct = (a, b) => b ? N(100 * a / b, nf1) + ' %' : '—';
   const num = (id, t, paso) => `<label>${t}<input type="number" id="sq_${id}" value="${P[id]}" step="${paso}" min="0" style="width:84px"></label>`;
   const filas = F.ver === 'a' ? Q.porArea : F.ver === 'z' ? Q.porZona : Q.grupos;
@@ -562,10 +643,12 @@ async function vSlotting() {
   if (E.ondas === undefined) { E.ondas = await fetch('/api/ondas').then(r => r.json()).catch(() => null); if (E.vista !== 'slotting') return; }
   const sobra = P.capResurt > 0 ? c.resurt - P.capResurt : null, Ah = ahorroSlotting(EF, S, Q, P), km = (m) => N(m / 1000, nf1) + ' km';
   const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(EF, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P, E.mapa.st.layout.flujo || {}) : null;
+  const Cap = capacidadSlotting(EF, S, Q, P), I = ubicacionIdeal(EF, S, Q, P);
   v.innerHTML = `
   ${tarjetaPolitica(S)}
   ${selectorFlujo(flujo)}
-  ${tarjetaCapacidad(capacidadSlotting(EF, S, Q, P))}
+  ${tarjetaIdeal(I, Cap, c, Ah, Q)}
+  ${tarjetaCapacidad(Cap)}
   ${tarjetaTamano(tamanoSugerido(EF, S, P))}
   ${tarjetaBajada(bajadaPreventiva(EF, S, Q, P))}
   <div class="tarjeta"><h2>Slotting · calidad, cobertura de las posiciones y tareas</h2>
@@ -576,7 +659,7 @@ async function vSlotting() {
   <div class="kpis">
     <div class="kpi ${T.medalla === 1 ? 'verde' : T.medalla === 2 ? 'gris' : 'ambar'}"><span class="t">Calidad del slotting · CEDI</span><span class="v">${N(T.score)} / 100 ${medH(T.medalla)}</span><span class="s">50 % A en oro (plata vale la mitad) · 25 % oro sin C ni sin venta · 25 % posiciones de A y B que aguantan el mínimo</span></div>
     <div class="kpi verde"><span class="t">Líneas de artículos A que salen de oro</span><span class="v">${pct(T.lAm[1], T.lA)}</span><span class="s">plata ${pct(T.lAm[2], T.lA)} · bronce o sin calificar ${pct(T.lAm[3] + T.lAm[0], T.lA)}</span></div>
-    <div class="kpi ambar"><span class="t">Ubicaciones oro ocupadas por C o sin venta</span><span class="v">${pct(T.oroCS, T.oroCon)}</span><span class="s">${N(T.oroCS)} de ${N(T.oroCon)} oro con stock · con A: ${pct(T.oroA, T.oroCon)} · oro vacías: ${N(T.oroVac)}</span></div>
+    <div class="kpi ambar"><span class="t">Ubicaciones oro ocupadas por C o sin venta</span><span class="v">${pct(T.oroCS, T.oroCon)}</span><span class="s">${N(T.oroCS)} de ${N(T.oroCon)} oro con stock · con A: ${pct(T.oroA, T.oroCon)} · oro sin stock: ${N(T.oroVac)}</span></div>
     <div class="kpi rojo"><span class="t">Posiciones que no aguantan ${P.diasCaraMin} días</span><span class="v">${N(c.bajo)}</span><span class="s">${N(c.crit)} no aguantan ni 1 día · de ${N(c.n)} posiciones con venta y capacidad medible · mediana ${dD(c.mediana)}</span></div>
     <div class="kpi ${sobra > 0 ? 'rojo' : 'azul'}"><span class="t">Resurtidos de picking al día (estimado)</span><span class="v">${N(c.resurt)}</span><span class="s">${P.capResurt > 0 ? (sobra > 0 ? `<b style="color:#c92a2a">${N(sobra)} más de los ${N(P.capResurt)} que alcanza la operación</b>` : `dentro de los ${N(P.capResurt)} que alcanza la operación`) : 'escriba arriba cuántos alcanza a hacer la operación para compararlo'} · con las posiciones como están hoy</span></div>
     <div class="kpi violeta"><span class="t">Cobertura general del CEDI</span><span class="v">${dD(c.diasPick + c.diasRes)}</span><span class="s">picking ${dD(c.diasPick)} · reserva ${dD(c.diasRes)} · unidades de artículos con venta ÷ ${N(c.ventaDia)} u vendidas al día</span></div>
@@ -599,22 +682,22 @@ async function vSlotting() {
   <div class="tarjeta"><h2>Calidad del slotting por área y tipo de zona</h2>
     <div class="filtros"><label>Ver por<select id="sqVer"><option value="az">Área y tipo de zona</option><option value="a">Área</option><option value="z">Tipo de zona</option></select></label><span class="nota-mini">Clic en una fila para ver sus tareas.</span></div>
     <div class="envoltura-tabla"><table class="tabla compacta"><thead><tr><th rowspan="2">Área</th><th rowspan="2">Tipo de zona</th><th rowspan="2">Calificación</th><th rowspan="2" class="num">Con stock / definidas</th><th colspan="4" class="thg">Ubicaciones oro</th><th colspan="3" class="thg">Líneas de artículos A que salen de</th><th colspan="3" class="thg">Cobertura de las posiciones</th><th rowspan="2" class="num">Tareas</th></tr>
-      <tr><th class="num">Oro</th><th class="num">con A</th><th class="num">con C / sin venta</th><th class="num">vacías</th><th class="num">oro</th><th class="num">plata</th><th class="num">bronce</th><th class="num">mediana</th><th class="num">bajo el mínimo</th><th class="num">resurtidos / día</th></tr></thead>
+      <tr><th class="num">Oro</th><th class="num">con A</th><th class="num">con C / sin venta</th><th class="num">sin stock</th><th class="num">oro</th><th class="num">plata</th><th class="num">bronce</th><th class="num">mediana</th><th class="num">bajo el mínimo</th><th class="num">resurtidos / día</th></tr></thead>
       <tbody>${filas.map(g => filaG(g)).join('')}${filaG(T, true)}</tbody></table></div>
     <div class="nota-mini">“Sin ventas”: área sin salidas o vacía, no se puede calificar. Oro ≥ 75 puntos, plata ≥ 50, bronce por debajo. La cobertura es con la posición llena, no con lo que tiene hoy.</div></div>
   <div class="tarjeta"><h2>Tareas · qué mover, de dónde y a dónde</h2>
-    <div class="kpis mini">${Object.entries(TAREAS).map(([t, [nom, por]]) => `<div class="kpi clic ${F.tipo === t ? 'sel' : ''}" data-tt="${t}" title="${esc(por)}"><span class="t">${nom}</span><span class="v">${N(Q.porTipo[t])}</span></div>`).join('')}</div>
-    <div class="filtros"><label>Tarea<select id="sqTipo"><option value="">Todas (${N(Q.tareas.length)})</option>${Object.entries(TAREAS).map(([t, [nom]]) => `<option value="${t}">${nom}</option>`).join('')}</select></label>
+    <div class="kpis mini">${Object.entries(TAREAS).map(([t, [nom, por]]) => `<div class="kpi clic ${F.tipos.includes(t) ? 'sel' : ''}" data-tt="${t}" title="${esc(por)}"><span class="t">${nom}</span><span class="v">${N(Q.porTipo[t])}</span></div>`).join('')}</div>
+    <div class="filtros"><span class="nota-mini" style="align-self:center">Tareas: clic en una o varias tarjetas de arriba para combinarlas</span><button id="sqTodas">Todas las tareas (${N(Q.tareas.length)})</button>
       <label>Área<select id="sqArea"><option value="">Todas</option>${Q.porArea.map(g => `<option value="${esc(g.area)}">${esc(nomA(g.area))}</option>`).join('')}</select></label>
       <label>Tipo de zona<select id="sqZona"><option value="">Todas</option>${Q.porZona.map(g => `<option>${esc(g.zona)}</option>`).join('')}</select></label>
       <label>Buscar<input id="sqTexto" type="search" placeholder="Artículo, descripción o ubicación"></label></div>
     <div id="sqTabla"></div>
     <div class="nota-mini">El destino es la ubicación vacía más cercana ${E.mapa.st.cal && E.mapa.st.cal.origen === 'destello' ? 'a la zona de destelle' : 'a los muelles'}, en la misma área, donde el artículo cabe (lo pesado no sube; una Modula solo se cambia por otra bandeja de Modula). Cada destino se propone una sola vez. No se revisa el tipo de acceso ni la familia del área: valide en piso antes de mover.</div></div>
   <h2 class="separador">Detalle por artículo, ABC y tipo de estiba</h2><div id="spDetalle"></div>`;
-  $('#sqVer').value = F.ver; $('#sqTipo').value = F.tipo; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; $('#sqTexto').value = F.texto;
+  $('#sqVer').value = F.ver; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; $('#sqTexto').value = F.texto;
   const pintar = () => {
     const tx = F.texto.trim().toLowerCase(), cod = (u) => u == null ? '' : E.ubic.cod[u].toLowerCase();
-    const L = Q.tareas.filter(t => (!F.tipo || t.tipo === F.tipo) && (!F.area || t.area === F.area) && (!F.zona || t.zona === F.zona) && (!tx || E.items[t.i].buscable.includes(tx) || cod(t.de).includes(tx) || cod(t.a).includes(tx)));
+    const L = Q.tareas.filter(t => (!F.tipos.length || F.tipos.includes(t.tipo)) && (!F.area || t.area === F.area) && (!F.zona || t.zona === F.zona) && (!tx || E.items[t.i].buscable.includes(tx) || cod(t.de).includes(tx) || cod(t.a).includes(tx)));
     const vis = L.slice(0, F.lim);
     $('#sqTabla').innerHTML = `<div class="envoltura-tabla" style="max-height:70vh"><table class="tabla compacta"><thead><tr><th class="num">#</th><th>Tarea</th><th>Artículo</th><th class="num">Líneas 90 d</th><th class="num">Venta / día</th><th>Qué hacer</th><th class="num">Posición llena aguanta</th><th class="num">Queda en</th><th class="num">Resurtidos / día</th><th>Reserva con más inventario</th></tr></thead><tbody>
       ${vis.map(t => { const it = E.items[t.i]; return `<tr class="clic" data-i="${t.i}"><td class="num">${t.n}</td><td><span class="etq t${t.tipo}">${TAREAS[t.tipo][0]}</span></td><td><b>${esc(it.sku)}</b> <span class="etq abc${t.abc}">${t.abc === 'S' ? 'Sin venta' : t.abc}</span><br><span class="nota-mini">${esc((it.desc || '').slice(0, 46))}</span></td><td class="num">${N(t.l90)}</td><td class="num">${t.media > 0 ? N(t.media, nf1) : '—'}</td>
@@ -624,15 +707,15 @@ async function vSlotting() {
     $('#sqTabla').querySelectorAll('tr.clic').forEach(tr => tr.onclick = () => abrirItem(+tr.dataset.i)); enlazarUbic($('#sqTabla'));
     const mas = $('#sqMas'); if (mas) mas.onclick = () => { F.lim += 300; pintar(); };
     $('#sqExp').onclick = () => exportarTareas(L);
-    v.querySelectorAll('[data-tt]').forEach(el => el.classList.toggle('sel', el.dataset.tt === F.tipo));
+    v.querySelectorAll('[data-tt]').forEach(el => el.classList.toggle('sel', F.tipos.includes(el.dataset.tt)));
   };
   const cambio = () => { F.lim = 100; pintar(); };
   $('#sqVer').onchange = e => { F.ver = e.target.value; vSlotting(); };
-  $('#sqTipo').onchange = e => { F.tipo = e.target.value; cambio(); }; $('#sqArea').onchange = e => { F.area = e.target.value; cambio(); }; $('#sqZona').onchange = e => { F.zona = e.target.value; cambio(); };
+  $('#sqTodas').onclick = () => { F.tipos = []; cambio(); }; $('#sqArea').onchange = e => { F.area = e.target.value; cambio(); }; $('#sqZona').onchange = e => { F.zona = e.target.value; cambio(); };
   $('#sqTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vSlotting.t2); vSlotting.t2 = setTimeout(cambio, 200); };
-  v.querySelectorAll('[data-tt]').forEach(el => el.onclick = () => { F.tipo = F.tipo === el.dataset.tt ? '' : el.dataset.tt; $('#sqTipo').value = F.tipo; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+  v.querySelectorAll('[data-tt]').forEach(el => el.onclick = () => { const k = el.dataset.tt; F.tipos = F.tipos.includes(k) ? F.tipos.filter(x => x !== k) : [...F.tipos, k]; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   v.querySelectorAll('tr[data-ga].clic').forEach(el => el.onclick = () => { F.area = el.dataset.ga === 'Todas' ? '' : el.dataset.ga; F.zona = el.dataset.gz === 'Todas' ? '' : el.dataset.gz; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
-  enlazarPolitica(); enlazarBajada(bajadaPreventiva(EF, S, Q, P)); enlazarTamano(tamanoSugerido(EF, S, P));
+  enlazarIdeal(I); enlazarPolitica(); enlazarBajada(bajadaPreventiva(EF, S, Q, P)); enlazarTamano(tamanoSugerido(EF, S, P));
   const sf = $('#sqFlujo'); if (sf) sf.onchange = () => { E.flujoSlot = sf.value; vSlotting(); };
   $('#sqAplicar').onclick = () => { for (const id of ['diasCaraMin', 'diasCaraMax', 'aprovecha', 'capResurt', 'velPick', 'minResurt']) { const x = +$('#sq_' + id).value; if (x > 0 || (id === 'capResurt' && x === 0)) E.P[id] = x; }
     localStorage.setItem('cedi.params', JSON.stringify(E.P)); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
@@ -659,9 +742,10 @@ function vSlottingDetalle() {
     qp: a.reduce((s, x) => s + x.qPick, 0), qd: a.reduce((s, x) => s + x.qDorada, 0), qr: a.reduce((s, x) => s + x.qRes, 0) }; });
   v.innerHTML = `
   <div class="tarjeta"><h2>Reglas y parámetros del detalle</h2>
-    <div class="nota-mini">Reglas aplicadas: <b>ABC por frecuencia de picking</b> (líneas de pedido, no unidades) → los A van a la <b>zona dorada</b> (base de la ubicación a ≤ ${P.alturaDorada} m, a la altura de la mano; Modula cuenta como dorada porque trae la bandeja al operario); los C y sin venta la liberan; lo <b>pesado abajo</b>; la <b>cara de picking</b> dimensionada en días de venta; <b>uniproducto</b> para los A; y el <b>contenedor ajustado al volumen</b> (cuarto, quinto, canasta). Zonas: ${ZONAS_PICKING.join(', ')} son picking; Almacenamiento, Reabastos y Respaldo son reserva.
+    <div class="nota-mini">Reglas aplicadas: <b>ABC por frecuencia de picking</b> (líneas de pedido, no unidades) → los A van a la <b>zona dorada</b> (según SST, de la rodilla ${P.rodilla} m al hombro ${P.hombro} m; Modula cuenta como dorada porque trae la bandeja al operario); los C y sin venta la liberan; lo <b>pesado abajo</b>; la <b>cara de picking</b> dimensionada en días de venta; <b>uniproducto</b> para los A; y el <b>contenedor ajustado al volumen</b> (cuarto, quinto, canasta). Zonas: ${ZONAS_PICKING.join(', ')} son picking; Almacenamiento, Reabastos y Respaldo son reserva.
     Frecuencia = líneas de salida de los 90 días al ${fechaCorta(m.ventas.corte)}; existencias del WMS al ${fechaCorta(m.wms.corte)}; peso y volumen unitarios del ERP al ${fechaCorta(m.erp && m.erp.corte)}.</div>
-    <div class="filtros" style="margin-top:8px">${num('abcA', 'A hasta % de líneas', 1)}${num('abcB', 'B hasta % de líneas', 1)}${num('alturaDorada', 'Altura dorada máx. (m)', 0.1)}${num('pesoPesado', 'Pesado desde (kg/u)', 1)}${num('maxUbicPicking', 'Máx. ubic. picking por artículo', 1)}${num('llenadoMin', 'Llenado mínimo estiba (%)', 1)}<button id="spAplicar">Recalcular</button></div>
+    <div class="filtros" style="margin-top:8px">${num('abcA', 'A hasta % de líneas', 1)}${num('abcB', 'B hasta % de líneas', 1)}${num('rodilla', 'Rodilla (m)', 0.05)}${num('hombro', 'Hombro (m)', 0.05)}${num('pesoPesado', 'Pesado desde (kg/u)', 1)}${num('maxUbicPicking', 'Máx. ubic. picking por artículo', 1)}${num('llenadoMin', 'Llenado mínimo estiba (%)', 1)}<button id="spAplicar">Recalcular</button></div>
+    ${tablaBandas()}
     <div class="nota-mini">Parámetros de trabajo, no política aprobada. La altura de cada ubicación se estima como (nivel − 1) × alto del maestro.</div></div>
   <div class="kpis">
     <div class="kpi verde"><span class="t">Picks desde zona dorada</span><span class="v">${N(k.pctPicksDorada, nf1)} %</span><span class="s">de ${N(k.lineas90)} líneas de 90 d, artículos con stock a la altura de la mano</span></div>
@@ -696,7 +780,8 @@ function vSlottingDetalle() {
   for (const [id, key] of [['spRec', 'rec'], ['spAbc', 'abc']]) $('#' + id).onchange = e => { F[key] = e.target.value; pintar(); };
   $('#spZona').onchange = e => { F.zona = e.target.value; F.estiba = ''; vSlottingDetalle(); };
   $('#spTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vSlottingDetalle.t); vSlottingDetalle.t = setTimeout(pintar, 200); };
-  $('#spAplicar').onclick = () => { for (const id of Object.keys(P_SLOT)) { const c = $('#sp_' + id); if (!c) continue; const x = +c.value; if (x > 0) E.P[id] = x; } localStorage.setItem('cedi.params', JSON.stringify(E.P)); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
+  $('#spAplicar').onclick = () => { for (const id of Object.keys(P_SLOT)) { const c = $('#sp_' + id); if (!c) continue; const x = +c.value; if (x > 0) E.P[id] = x; }
+    { const B = {}; document.querySelectorAll('[data-banda]').forEach(i => { if (+i.value > 0) (B[i.dataset.banda] = B[i.dataset.banda] || {})[i.dataset.k] = +i.value; }); if (Object.keys(B).length) E.P.bandas = B; else delete E.P.bandas; } localStorage.setItem('cedi.params', JSON.stringify(E.P)); E.mapa.recalificar(); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
   v.querySelectorAll('[data-rec]').forEach(el => el.onclick = () => { F.rec = el.dataset.rec; F.abc = ''; vSlottingDetalle(); $('#spTabla').scrollIntoView({ behavior: 'smooth' }); });
   v.querySelectorAll('tr[data-abc]').forEach(el => el.onclick = () => { F.abc = el.dataset.abc; F.rec = 'TODOS'; F.estiba = ''; F.zona = ''; vSlottingDetalle(); $('#spTabla').scrollIntoView({ behavior: 'smooth' }); });
   v.querySelectorAll('tr[data-estiba]').forEach(el => el.onclick = () => { F.zona = el.dataset.zona; F.estiba = el.dataset.estiba; F.rec = 'TODOS'; F.abc = ''; vSlottingDetalle(); $('#spTabla').scrollIntoView({ behavior: 'smooth' }); });

@@ -105,6 +105,7 @@ label.casilla{display:flex;gap:7px;align-items:center;font-size:12px;color:var(-
 .sobre{font-size:10.5px;max-width:60%;opacity:.9}
 
 .etq.abcA{background:#d3f9d8;color:#1b6b2e}.etq.abcB{background:#e9fac8;color:#4b6b0c}.etq.abcC{background:#fff3bf;color:#7a5b00}
+.etq.bien{background:#d3f9d8;color:#1b6b2e}.etq.mal{background:#ffe3e3;color:#a61e1e}
 .etq.abcS{background:#ffe3e3;color:#a61e1e}.etq.abcF{background:#dde5ea;color:#3b4e59}.etq.abcP{background:#e5dbff;color:#4b2bb5}
 
 .ayuda-flotante{position:fixed;right:18px;bottom:18px;z-index:40;width:46px;height:46px;border-radius:50%;border:0;background:var(--acento);color:#fff;font-size:22px;font-weight:700;box-shadow:0 3px 12px #0004;cursor:pointer}

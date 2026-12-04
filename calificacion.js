@@ -4,7 +4,7 @@
 import { cajaUbic, cajaModulo, parseUbic, claveModulo, aMundo } from './geometria.js';   // aMundo: también para la escalera del mezanine
 
 export const P_CAL = {
-  ombligo: 0.95, hombro: 1.45, alcance: 1.75,   // m: banda dorada para tomar a mano y alcance máximo sin ayuda
+  rodilla: 0.5, hombro: 1.45,   // m: según SST, de la rodilla al hombro es la zona dorada para tomar a mano
   penalMezanine: 5,                             // m de recorrido extra por cada m de altura del mezanine (escalera / montacargas)
 };
 // Clase según [cercanía][ergonomía] (3 = mejor): cerca → oro salvo ergonomía bronce; medio → plata salvo ergonomía bronce; lejos → bronce.
@@ -16,17 +16,19 @@ export const ZONAS_PICK = ['Picking', 'Picking a todo nivel', 'Modula'], ZONAS_R
 export const CLASES = ['', 'Oro', 'Plata', 'Bronce'];
 
 /** Ergonomía (1 a 3) y su motivo. manual = canasta o estantería donde la persona toma con la mano. */
+/** Zona dorada de un área: la rodilla y el hombro que se fijaron para esa área (P.bandas[área]); si no, los generales. */
+export const banda = (P, area) => { const b = (P.bandas || {})[area] || {}; return { ...P, rodilla: b.rodilla > 0 ? +b.rodilla : P.rodilla, hombro: b.hombro > 0 ? +b.hombro : P.hombro, viga: b.viga > 0 ? +b.viga : (P.viga || 0) }; };
 export function ergonomia({ zona, manual, centro, nivel, base }, P = P_CAL) {
   if (zona === 'Modula') return [3, 'Módula: la bandeja llega a la persona'];
   if (manual) {
     const c = centro.toFixed(2).replace('.', ',');
-    if (centro >= P.ombligo && centro <= P.hombro) return [3, `A ${c} m: entre ombligo y hombro (zona dorada)`];
-    if (centro < P.ombligo) return [2, `A ${c} m: se alcanza fácil pero hay que agacharse`];
-    return centro <= P.alcance ? [2, `A ${c} m: sobre el hombro, se alcanza estirándose`] : [1, `A ${c} m: muy alta, difícil de alcanzar`];
+    if (centro >= P.rodilla && centro <= P.hombro) return [3, `A ${c} m: entre la rodilla y el hombro (zona dorada, SST)`];
+    if (centro < P.rodilla) return [2, `A ${c} m: bajo la rodilla, hay que agacharse; sirve para lo pesado (SST)`];
+    return [1, `A ${c} m: sobre el hombro, requiere banca o levantar el brazo (SST)`];
   }
   // estibas (picking o reserva): por la altura real de la posición, así la calificación nunca mejora al subir
   const b = (base ?? 0).toFixed(1).replace('.', ',');
-  return base < 0.5 ? [3, 'Estiba en el piso: se toma o se baja sin elevar'] : base <= 3.2 ? [2, `Estiba a ${b} m (nivel ${nivel}): requiere equipo`] : [1, `Estiba a ${b} m (nivel ${nivel}): la más lenta de bajar`];
+  return base < P.rodilla ? [3, 'Estiba en el piso: se toma sin elevar; aquí va lo pesado (SST)'] : base <= 3.2 ? [2, `Estiba a ${b} m (nivel ${nivel}): requiere equipo`] : [1, `Estiba a ${b} m (nivel ${nivel}): la más lenta de bajar`];
 }
 
 /** locs: [{ u, cod }]; zonaDe(u): nombre de zona. Devuelve por u: clase (1 oro, 2 plata, 3 bronce, 0 sin calificar), puntaje, distancia y motivos.
@@ -67,7 +69,7 @@ export function calificar(modelo, muelles, locs, zonaDe, Pin = {}, destino = nul
       : Math.min(...muelles.puertas.map(q => Math.abs(q.mundo[0] - x) + Math.abs(q.mundo[1] - z)));
     const d = elevada && esc && esc.area === p.area ? Math.abs(wx - esc.arriba[0]) + Math.abs(wz - esc.arriba[1]) + esc.run + org.y * P.penalMezanine + aSalida(...esc.abajo)   // mezanine: hasta la escalera, bajar y a la salida
       : aSalida(wx, wz) + (elevada ? org.y * P.penalMezanine : 0);
-    const [ergo, motivo] = ergonomia({ zona, manual, centro: (b.y0 + b.y1) / 2, nivel: p.nivel, base: b.y0 }, P);
+    const [ergo, motivo] = ergonomia({ zona, manual, centro: (b.y0 + b.y1) / 2, nivel: p.nivel, base: b.y0 }, banda(P, p.area));
     const sube = elevada ? (esc && esc.area === p.area ? esc.run : 0) + org.y * P.penalMezanine : 0;   // m extra por subir al mezanine (rutas por onda)
     res.set(u, { u, area: p.area, zona, pick, manual, ergo, motivo, d, x: wx, z: wz, sube }); if (!dist.has(p.area)) dist.set(p.area, []); dist.get(p.area).push(d);
   }

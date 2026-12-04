@@ -107,7 +107,11 @@ export function crearMapa(E, U) {
     for (const a of st.modelo.areas.values()) for (const m of a.modulos.values()) { st.modIdx.set(m.clave, st.mods.length); st.mods.push({ m, locs: [] }); }
     st.locs.forEach((l, i) => { l.mi = st.modIdx.get(l.mk); st.mods[l.mi].locs.push(i); });
     st.muelles = muelles(st.modelo);   // salida del CEDI: de aquí se mide la cercanía si la bodega no tiene zonas de destelle
-    st.cal = calificar(st.modelo, st.muelles, st.locs.map(l => ({ u: l.u, cod: l.p.cod })), (u) => E.meta.zonas[E.ubic.zo[u]], {}, destinoCal());
+    recalificar();
+  }
+  function recalificar() {   // medallas: rodilla y hombro salen de los parámetros del slotting (SST)
+    if (!st.modelo) return;
+    st.cal = calificar(st.modelo, st.muelles, st.locs.map(l => ({ u: l.u, cod: l.p.cod })), (u) => E.meta.zonas[E.ubic.zo[u]], { rodilla: E.P.rodilla, hombro: E.P.hombro, bandas: E.P.bandas }, destinoCal());
   }
   // Picking por ondas: cada área se mide hacia el destello de lo que más se pide en ella (líneas de 90 d de los artículos que guarda)
   function destinoCal() {
@@ -813,6 +817,14 @@ export function crearMapa(E, U) {
 
   const enl = (u) => `<span class="enlace" data-cod="${esc(E.ubic.cod[u])}">${fmtCod(E.ubic.cod[u])}</span>`;
   // Cobertura de la posición, reserva con más inventario y tareas de slotting de la ubicación
+  function capMax(u) {   // en unidades: la del WMS si la ubicación es por unidades; si no, la que cabe por volumen del artículo que guarda
+    const r = E.slot.ub[u], cu = E.ubic.cu && E.ubic.cu[u]; let i = -1, q = -1; for (const [j, qj] of r.qi) if (qj > q) { q = qj; i = j; }
+    const it = i >= 0 ? E.items[i] : null, cajas = (x) => it && it.u_caja > 1 ? ` · ${N(Math.floor(x / it.u_caja))} cajas de ${N(it.u_caja)}` : '';
+    if (cu) return `<b>${N(cu)} u</b> (WMS)${cajas(cu)}`;
+    const c = i >= 0 ? E.slot.art[i].caras.find(x => x.u === u) : null;
+    if (c && !c.est) return `<b>${N(c.cap)} u</b> de ${esc(it.sku)} (por volumen, ${E.P.aprovecha} % aprovechable)${cajas(c.cap)}`;
+    return r.q ? 'Sin medidas del artículo o de la ubicación' : 'Depende del artículo que se guarde (vacía)';
+  }
   function bloqueCob(u) {
     const S = E.slot, r = S.ub[u]; if (!r.q || !(r.pick || r.zona === 'Reserva')) return '';
     const its = [...r.qi].sort((a, b) => b[1] - a[1]).slice(0, 5), Q = U.calidad && U.calidad(), ts = Q && Q.porUbic.get(u); let h = '';
@@ -868,7 +880,7 @@ export function crearMapa(E, U) {
       h += `${par('Área', p.area)}${par('Rack', p.rackTxt)}${par('Módulo', p.modTxt)}${par('Nivel', p.nivelTxt)}${par('Posición', p.posTxt)}
         ${b && b.fila ? par('Fila (de abajo) · columna', `${b.fila} · ${b.columna}`) : ''}${par('Inicio local X · Y · Z (m)', b ? `${N(b.x0, U.nf1)} · ${N(b.y0, U.nf1)} · ${N(b.z0, U.nf1)}` : '—')}${par('Mundo (esquemático)', w ? w.map(v => N(v, U.nf1)).join(' · ') : '—')}</div>`;
     } else h += `<div class="nota alerta">Código fuera del formato ÁREA-RACK-MÓDULO-NIVEL-POSICIÓN: es una excepción y no tiene coordenadas en el mapa.</div>`;
-    h += `<div class="pares">${par('Área WMS', esc(E.meta.areas[E.ubic.ar[u]]))}${par('En el maestro', enM ? 'Sí' : '<b>No definida en el maestro</b>')}${par('Estado en maestro', enM ? esc(E.meta.estados_maestro[E.ubic.em[u]]) : '—')}${par('Alto × largo × ancho (maestro)', enM && E.ubic.h[u] ? `${E.ubic.h[u]} × ${E.ubic.l[u]} × ${E.ubic.w[u]} cm` : '—')}${par('Acceso', enM ? esc(E.meta.accesos[E.ubic.ac[u]]) : '—')}
+    h += `<div class="pares">${par('Área WMS', esc(E.meta.areas[E.ubic.ar[u]]))}${par('En el maestro', enM ? 'Sí' : '<b>No definida en el maestro</b>')}${par('Estado en maestro', enM ? esc(E.meta.estados_maestro[E.ubic.em[u]]) : '—')}${par('Alto × largo × ancho (maestro)', enM && E.ubic.h[u] ? `${E.ubic.h[u]} × ${E.ubic.l[u]} × ${E.ubic.w[u]} cm` : '—')}${par('Acceso', enM ? esc(E.meta.accesos[E.ubic.ac[u]]) : '—')}${par('Capacidad máxima', capMax(u))}${E.ubic.as && E.ubic.as.some(x => x) ? par('Asignada a un artículo (WMS)', E.ubic.as[u] ? 'Sí' : 'No') : ''}
       ${par('Existencia', N(ag.u) + ' u')}${par('Artículos', N(E.agUbic.nSku[u]))}${par('Partida más antigua', ag.edad >= 0 ? N(ag.edad) + ' d' : '—')}${par('Último recuento', E.ubic.fc[u] ? fechaCorta(E.ubic.fc[u]) + (+E.ubic.fc[u].slice(0, 4) >= anioConteo() ? ' · este año' : ' · <b style="color:#c92a2a">no contada este año</b>') : (E.ubic.m[u] ? '<b style="color:#c92a2a">sin fecha</b>' : 'no está en el maestro'))}${(() => { const c = st.cal.res.get(u); return par('Calificación', c ? `<b style="color:${C.medalla[c.clase]}">● ${MEDALLAS[c.clase]}</b> · ${esc(c.motivo)} · ${N(c.d)} m ${st.cal.origen === 'destello' ? 'al destello' : 'a los muelles'} (${['', 'tercio más lejano', 'tercio medio', 'tercio más cercano'][c.cerca]} del área ${c.area})` : 'Sin calificar (no es picking ni reserva)'); })()}${par('Zona (slotting)', esc(E.slot.ub[u].zona) + (E.slot.ub[u].dorada ? ' · <b>zona dorada</b>' : ''))}${par('Tipo de estiba', esc(E.slot.ub[u].estiba))}${par('Altura base estimada', E.slot.ub[u].base == null ? '—' : N(E.slot.ub[u].base, U.nf1) + ' m')}${(() => { const bb = p ? cajaUbic(st.modelo, cod) : null; return bb && bb.fueraPropuesta ? par('Remodulación', '<b style="color:#c92a2a">Fuera de la estructura propuesta</b>') : ''; })()}${par('Llenado por volumen', E.slot.ub[u].llenado == null ? '—' : N(E.slot.ub[u].llenado, U.nf1) + '%')}${par('Uni / multiproducto', E.agUbic.nSku[u] > 1 ? 'Multiproducto (' + E.agUbic.nSku[u] + ' ref.)' : E.agUbic.nSku[u] ? 'Uniproducto' : '—')}${par('Ocupación (WMS)', esc(ag.eu || (enM ? 'Sin stock' : '—')))}${par('Vencimiento', ag.venc === 99999 ? 'Sin fecha de caducidad' : ag.venc < 0 ? 'Vencido hace ' + N(-ag.venc) + ' d' : 'Vence en ' + N(ag.venc) + ' d')}${par('Último movimiento', ag.mov === 99999 ? '—' : 'hace ' + N(ag.mov) + ' d')}</div>
       <div class="nota-mini">El estado del maestro es de su fecha de exportación; la existencia es del WMS al ${fechaCorta(E.meta.wms.corte)}.</div>`;
     h += bloqueCob(u) + filasStock([u]);
@@ -954,7 +966,7 @@ export function crearMapa(E, U) {
       reab: ['Reabasto: posiciones por resurtir', `Primero las que se agotan sin respaldo en reserva (pedir compra o traslado); luego las de menos de ${E.P.diasCaraMin} días con reserva (bajar hoy de la ubicación indicada) y las de ${E.P.diasCaraMin} a ${DIAS_REAB[1]} días (programar).`],
       cob: ['Posiciones de picking que no aguantan el mínimo', `Ni llenas aguantan ${E.P.diasCaraMin} días de venta: obligan a resurtir a diario. Pasar el artículo a una ubicación más grande o abrirle otra cara; mientras tanto, bajar de la reserva indicada. Las tareas con origen y destino están en la pestaña Slotting.`],
       medalla: ['Oro, plata y bronce frente al ABC', 'Las ubicaciones oro (cómodas y cerca de la salida) deben tener los artículos A. Primero traer a oro los A que están en bronce; luego liberar las oro que ocupan artículos C o sin venta.'],
-      abc: ['Zona dorada según ABC', `Los A (alta frecuencia) deben estar a la altura de la mano (base ≤ ${E.P.alturaDorada} m); los C y sin venta no deberían ocuparla. Primero subir los A que están altos, luego liberar las doradas ocupadas por C / sin venta.`],
+      abc: ['Zona dorada según ABC', `Los A (alta frecuencia) deben estar a la altura de la mano (SST: entre la rodilla ${E.P.rodilla} m y el hombro ${E.P.hombro} m); los C y sin venta no deberían ocuparla. Primero subir los A que están altos, luego liberar las doradas ocupadas por C / sin venta.`],
       def: ['Stock en ubicaciones no definidas', 'Tienen existencia pero no están en el maestro de ubicaciones: crearlas o actualizar el maestro.'],
     }[st.color];
     return { titulo: D[0], decision: D[1], filas };
@@ -1168,7 +1180,7 @@ export function crearMapa(E, U) {
       $('#dDestellos').value = destellosTexto(st.layout.destellos); st.puntosPend = {}; st.flujoPend = {}; pintarSalidas(); $('#dDestellos').oninput = pintarSalidas;
       probarFormato();
       for (const [id, k] of Object.entries(campos)) $('#' + id).value = st.layout[k];
-      { const MA = st.layout.medidasArea || {}, cols = [['pasillo', 'Pasillo'], ['fondo', 'Fondo'], ['ancho2', 'Frente 2 pos.'], ['ancho3', 'Frente 3 pos.'], ['anchoOtro', 'Frente otros'], ['altura', 'Altura']];
+      { const MA = st.layout.medidasArea || {}, cols = [['pasillo', 'Pasillo'], ['fondo', 'Fondo'], ['ancho2', 'Largo de viga 2 pos.'], ['ancho3', 'Largo de viga 3 pos.'], ['anchoOtro', 'Largo de viga otros'], ['altura', 'Alto por nivel']];
         $('#dMedArea').innerHTML = `<thead><tr><th>Área</th>${cols.map(([, t]) => `<th>${t} (m)</th>`).join('')}</tr></thead><tbody>${[...st.modelo.areas.keys()].sort((a, b) => String(a).localeCompare(String(b))).map(a => `<tr data-a="${esc(a)}"><td><b>${esc(a)}</b></td>${cols.map(([k]) => `<td><input type="number" step="0.05" min="0" data-k="${k}" value="${(MA[a] || {})[k] || ''}" placeholder="${st.layout[k]}" style="width:78px"></td>`).join('')}</tr>`).join('')}</tbody>`; } $('#dModo').value = st.layout.alturaModo; $('#dFuente').value = st.layout.anchoFuente;
       $('#dAreas').innerHTML = '<thead><tr><th>Área</th><th>X (m)</th><th>Y (m)</th><th>Z (m)</th><th>Giro (°)</th><th>Escala</th><th title="Invierte el sentido de los módulos (01 queda al otro extremo)">Espejo módulos</th><th title="Pasa la pared y el rack 00 al otro lado">Espejo racks</th><th>Estado</th></tr></thead><tbody>' +
         [...st.modelo.areas.keys()].sort().map(a => { const o = st.modelo.origenes[a]; return `<tr data-a="${a}"><td><b>${a}</b></td>${['x', 'y', 'z', 'rot', 'esc'].map(k => `<td><input type="number" step="${k === 'esc' ? 0.05 : 0.5}" data-k="${k}" value="${Math.round(o[k] * 100) / 100}"></td>`).join('')}${['ex', 'ez'].map(k => `<td style="text-align:center"><input type="checkbox" data-k="${k}" ${o[k] ? 'checked' : ''} style="width:auto"></td>`).join('')}<td>${o.fuente === 'plano' ? 'Según plano Excel (aprox.)' : o.esquematico ? 'Esquemático' : 'Definido por el usuario'}</td></tr>`; }).join('') + '</tbody>';
@@ -1274,7 +1286,7 @@ export function crearMapa(E, U) {
   const diferir = (f) => (...a) => { if (st.iniciado && st.modelo) return f(...a); st.pendiente = () => f(...a); };
   return {
     mostrar, asegurarModelo, st, mostrarLista, actualizarRotulos, listaTrabajo,
-    resaltarItem: diferir(resaltarItem), irAUbic: diferir(irAUbic), quitarResaltado, seleccionarModulo, seleccionarUbic, buscar, fijarFiltros, pintar, encuadreGeneral,
+    recalificar, resaltarItem: diferir(resaltarItem), irAUbic: diferir(irAUbic), quitarResaltado, seleccionarModulo, seleccionarUbic, buscar, fijarFiltros, pintar, encuadreGeneral,
     refrescarColores: () => { if (st.iniciado) pintar(); },
     datosNuevos: () => { if (!st.iniciado && st.modelo) { prepararDatos(); construir(); } if (st.iniciado) { prepararDatos(); st.seleccion = null; st.resaltado = null; $('#mResaltado').hidden = true; reconstruir(); } },
     fijarLayout: async (l) => { st.layout = { ...LAYOUT_DEFECTO, ...l, areas: { ...(l.areas || {}) }, modulos: { ...(l.modulos || {}) } }; await guardarLayout(); reconstruir(); },
