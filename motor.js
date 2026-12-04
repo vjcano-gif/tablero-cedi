@@ -36,6 +36,7 @@ export const CAMPOS = {
     cap_max: ['capacidad maxima', 'capacidad volumetrica', 'volumen maximo'],
     cap_tipo: ['codigo de capacidad de ubicacion', 'tipo de capacidad'],
     asignada: ['asignacion', 'permanentemente asignado', 'ubicacion asignada', 'asignada'],
+    utilizable: ['ubicacion utilizable', 'utilizable', 'ubicacion activa', 'habilitada'],
   },
   articulos: {
     sku: ['articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
@@ -426,7 +427,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
       Object.assign(u, { area: txt(r.area) || u.area, estado_m: txt(r.estado_m), alto: cm(r.alto), largo: cm(r.largo), ancho: cm(r.ancho), acceso: txt(r.acceso), categoria: txt(r.categoria), zona_rec: txt(r.zona_rec), f_conteo: fecha(r.f_conteo, ord), en_maestro: 1,
         cap: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e9 && (!t || t.includes('volumen')) ? c : null; })(),   // capacidad volumétrica (cm³) del WMS
         capU: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e7 && (t === 'cada' || t.includes('unidad')) ? c : null; })(),   // capacidad en unidades (tipo Cada)
-        asig: verdad(r.asignada) });   // asignada a un artículo en el WMS (slotting amarrado)
+        asig: verdad(r.asignada), util: r.utilizable == null || r.utilizable === '' ? null : verdad(r.utilizable) });   // utilizable = activa en el WMS   // asignada a un artículo en el WMS (slotting amarrado)
       U.set(cod, u); }
     maestroInfo = { disponible: true, archivo: nombres(mt), filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
   }
@@ -472,7 +473,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
   const cod = (k) => codificar(ub.map(u => u[k] ?? null));
   const [ar, arN] = cod('area'), [emC, emN] = cod('estado_m'), [acC, acN] = cod('acceso'), [euC, euN] = cod('est_ubic'), [zoC, zoN] = cod('zona'), [teC, teN] = cod('estiba');
   const ubic = { cod: ub.map(u => u.cod), zo: zoC, te: teC, eu: euC, ar, em: emC, ac: acC, m: ub.map(u => u.en_maestro ? 1 : 0),
-    h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null), cv: ub.map(u => u.cap || null), cu: ub.map(u => u.capU || null), as: ub.map(u => u.asig ? 1 : 0) };
+    h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null), cv: ub.map(u => u.cap || null), cu: ub.map(u => u.capU || null), ut: ub.map(u => u.util == null ? null : u.util ? 1 : 0), as: ub.map(u => u.asig ? 1 : 0) };
   // ---------- slotting amarrado del WMS (operaciones de reabastecimiento): artículo → ubicación de picking con máximo y mínimo en unidades
   let reab = null, reabInfo = null;
   if (archivos.reabasto && archivos.reabasto.length) {

@@ -66,18 +66,20 @@ export function calcularSlotting(E, Pin = {}) {
   const ub = Array.from({ length: nu }, (_, u) => {
     const zona = zonas[E.ubic.zo[u]], cod = E.ubic.cod[u], n = nivelDe(cod), h = (E.ubic.h[u] || 140) / 100;
     const Pb = banda(P, areaDeCod(cod)), base = n == null ? null : (n - 1) * (h + Pb.viga / 100);   // altura estimada de la base: (nivel − 1) × (alto de la ubicación + alto de la viga)
-    const pick = ZONAS_PICKING.includes(zona);
-    const centro = base != null ? base + h / 2 : null, dorada = zona === 'Modula' || (pick && centro != null && centro >= Pb.rodilla && centro <= Pb.hombro);   // SST: de la rodilla al hombro
+    const inactiva = !!(E.ubic.ut && E.ubic.ut[u] === 0), pickZona = ZONAS_PICKING.includes(zona), pick = pickZona && !inactiva;   // inactiva (no utilizable en el WMS): no cuenta como posición ni como destino
+    const centro = base != null ? base + h / 2 : null, dorada = zona === 'Modula' || (pickZona && centro != null && centro >= Pb.rodilla && centro <= Pb.hombro);   // SST: de la rodilla al hombro
     const volCm3 = (E.ubic.cv && E.ubic.cv[u]) || (E.ubic.w[u] && E.ubic.l[u] && E.ubic.h[u] ? E.ubic.w[u] * E.ubic.l[u] * E.ubic.h[u] : null);   // capacidad volumétrica del WMS; si no, alto × largo × ancho
     const capU = (E.ubic.cu && E.ubic.cu[u]) || null, asig = !!(E.ubic.as && E.ubic.as[u]);   // capacidad en unidades del WMS (tipo Cada) y asignación (slotting amarrado)
-    return { u, zona, estiba: estibas[E.ubic.te[u]], enPlano: areaDeCod(cod) !== 'Otras', pick, dorada, base, volCm3, capU, asig, rodilla: Pb.rodilla, skus: new Set(), qi: new Map(), q: 0, volUsado: 0, volCompleto: true, cob: null, cobHoy: null, cobI: null, cobK: null };
+    return { u, zona, estiba: estibas[E.ubic.te[u]], enPlano: areaDeCod(cod) !== 'Otras', pick, pickZona, inactiva, dorada, base, volCm3, capU, asig, rodilla: Pb.rodilla, skus: new Set(), qi: new Map(), q: 0, volUsado: 0, volCompleto: true, cob: null, cobHoy: null, cobI: null, cobK: null };
   });
   for (let d = 0; d < E.det.u.length; d++) {
     const r = ub[E.det.u[d]], it = E.items[E.det.i[d]], q = E.det.q[d];
     r.skus.add(it.idx); r.q += q; r.qi.set(it.idx, (r.qi.get(it.idx) || 0) + q);
     if (it.vol_u > 0) r.volUsado += q * it.vol_u; else r.volCompleto = false;
   }
-  for (const r of ub) r.llenado = r.volCm3 && r.q > 0 && r.volCompleto ? 100 * r.volUsado / r.volCm3 : null;
+  for (const r of ub) { r.llenado = r.volCm3 && r.q > 0 && r.volCompleto ? 100 * r.volUsado / r.volCm3 : null;
+    if (r.inactiva && r.pickZona && r.q > 0) r.pick = true;   // inactiva pero con existencia: sigue siendo picking mientras tenga stock
+    if (!r.pick && r.zona !== 'Modula') r.dorada = false; }
 
   // ---- ABC por frecuencia de picking (líneas de venta 90 d), solo universo con ventas
   const abc = new Array(E.items.length);
@@ -450,10 +452,11 @@ export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}, flujo = 
  * de cara de hoy no aguanta los días mínimos (hasta el máximo de ubicaciones de picking por artículo). A pide oro, B plata, C bronce. */
 export function capacidadSlotting(E, S, Q, Pin = {}) {
   const P = { ...P_SLOT, ...S.P, ...Pin }, noUsar = new Set(['Bloqueado', 'Error de inventario']), EM = E.meta.estados_maestro || [];
-  const T = () => ({ inst: 0, oro: 0, plata: 0, bronce: 0, sinCal: 0, ocupVenta: 0, ocupSinVenta: 0, vacias: 0, req: 0, reqA: 0, reqB: 0, reqC: 0 }), tot = T(), porArea = new Map();
+  const T = () => ({ inactivas: 0, inactivasStock: 0, inst: 0, oro: 0, plata: 0, bronce: 0, sinCal: 0, ocupVenta: 0, ocupSinVenta: 0, vacias: 0, req: 0, reqA: 0, reqB: 0, reqC: 0 }), tot = T(), porArea = new Map();
   const g = (a) => { let x = porArea.get(a); if (!x) porArea.set(a, x = { area: a, ...T() }); return x; };
   const conVenta = (i) => { const a = S.art[i]; return a.nuevo || a.abc === 'A' || a.abc === 'B' || a.abc === 'C'; };
   for (const r of S.ub) {
+    if (r.inactiva && r.pickZona && r.enPlano) for (const x of [tot, g(Q.area[r.u])]) { x.inactivas++; if (r.q > 0) x.inactivasStock++; }
     if (!r.pick || !r.enPlano || noUsar.has(EM[E.ubic.em[r.u]])) continue; const m = Q.med[r.u], ar = Q.area[r.u];
     for (const x of [tot, g(ar)]) { x.inst++; x[['sinCal', 'oro', 'plata', 'bronce'][m] || 'sinCal']++;
       if (!r.q) x.vacias++; else if ([...r.qi.keys()].some(conVenta)) x.ocupVenta++; else x.ocupSinVenta++; }

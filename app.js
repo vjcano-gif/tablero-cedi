@@ -454,7 +454,7 @@ function tarjetaCapacidad(C) {
   const t = C.tot, sig = (v) => `<b style="color:${v < 0 ? '#c92a2a' : '#2b8a3e'}">${v < 0 ? 'faltan ' + N(-v) : 'sobran ' + N(v)}</b>`;
   return `<div class="tarjeta"><h2>Capacidad de picking: instalada frente a la requerida</h2>
     <div class="kpis">
-      <div class="kpi azul"><span class="t">Posiciones de picking instaladas</span><span class="v">${N(t.inst)}</span><span class="s">oro ${N(t.oro)} · plata ${N(t.plata)} · bronce ${N(t.bronce)}${t.sinCal ? ' · sin calificar ' + N(t.sinCal) : ''}</span></div>
+      <div class="kpi azul"><span class="t">Posiciones de picking instaladas</span><span class="v">${N(t.inst)}</span><span class="s">oro ${N(t.oro)} · plata ${N(t.plata)} · bronce ${N(t.bronce)}${t.sinCal ? ' · sin calificar ' + N(t.sinCal) : ''}${t.inactivas ? ` · <b>${N(t.inactivas)} inactivas en el WMS no cuentan</b>${t.inactivasStock ? ` (${N(t.inactivasStock)} de ellas aún tienen stock y sí cuentan)` : ''}` : ''}</span></div>
       <div class="kpi violeta"><span class="t">Requeridas por el slotting</span><span class="v">${N(t.req)}</span><span class="s">A ${N(t.reqA)} · B ${N(t.reqB)} · C y nuevos ${N(t.reqC)}</span></div>
       <div class="kpi ${C.balance < 0 ? 'rojo' : 'verde'}"><span class="t">Balance</span><span class="v">${C.balance < 0 ? '−' : '+'}${N(Math.abs(C.balance))}</span><span class="s">${N(t.vacias)} sin stock hoy + ${N(C.liberables)} ocupadas solo por sin venta${C.liberables ? ' (liberables)' : ''} − ${N(Math.max(0, t.req - t.ocupVenta))} que faltan por ocupar</span></div>
       <div class="kpi ambar"><span class="t">Por medalla</span><span class="v">${sig(C.oroBal)} oro</span><span class="s">oro vs A: ${sig(C.oroBal)} · oro + plata vs A + B: ${sig(C.plataBal)}</span></div></div>
@@ -555,7 +555,7 @@ function tarjetaIdeal(I, C, c, Ah, Q) {
   const areas = [...new Set(I.filas.map(f => f.area))].sort((a, b) => String(a).localeCompare(String(b)));
   return `<div class="tarjeta"><h2>Hoy frente al slotting propuesto</h2>
     <table class="tabla compacta" style="max-width:820px"><thead><tr><th>Indicador</th><th class="num">Hoy</th><th class="num">Si se ejecutan las tareas</th></tr></thead><tbody>
-      ${fila('Posiciones de picking en el plano', N(t.inst), N(t.inst), `${N(t.inst - t.vacias)} con stock · ${N(t.vacias)} sin stock hoy (están creadas pero no tienen unidades)`)}
+      ${fila('Posiciones de picking en el plano', N(t.inst), N(t.inst), `${N(t.inst - t.vacias)} con stock · ${N(t.vacias)} sin stock hoy (activas pero sin unidades)${t.inactivas ? ` · aparte, ${N(t.inactivas)} inactivas en el WMS (“Ubicación utilizable” desmarcada) que no se cuentan ni se proponen como destino${t.inactivasStock ? `; ${N(t.inactivasStock)} inactivas tienen stock: hay que sacarlo o reactivarlas` : ''}` : ''}`)}
       ${fila('Posiciones con artículo asignado en el WMS', N(r.asig), '—', r.asig ? `${N(r.asigSin)} asignadas y sin stock · viene de la columna “Asignación” del maestro de ubicaciones` : 'El maestro de ubicaciones no trae la columna de asignación')}
       ${fila('Artículos A fuera de oro', N(r.aFuera[0]), N(r.aFuera[1]), 'sin ninguna posición de picking oro (incluye los A que solo están en reserva)')}
       ${fila('Artículos B sin plata u oro', N(r.bFuera[0]), N(r.bFuera[1]))}
