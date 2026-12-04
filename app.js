@@ -575,9 +575,11 @@ function tarjetaResumen(I, C, c, Ah, Q) {
     </div>
     ${r.wms && r.wms.ubSin.length ? `<div class="aviso" style="margin:10px 0;border:1px solid #f0c987;border-radius:6px;line-height:1.6">
       <b>${N(r.wms.ubSin.length)} de ${N(r.wms.ubPick)} posiciones de picking activas no tienen slotting en el WMS</b> (ningún artículo amarrado en el reabastecimiento).
-      <br><b>${N(r.wms.ubSinStock)} tienen existencia</b>: el WMS no las resurte; cuando se acaban, el pedido se queda sin ubicación fija.
-      <b>${N(r.wms.ubSin.length - r.wms.ubSinStock)} están vacías</b>: posiciones libres para amarrar artículos que hoy no tienen slotting
-      (${['oro', 'plata', 'bronce'].map((m, k) => `${N(r.wms.ubSinMed[k])} ${m}`).join(' · ')}${r.wms.ubSin.length - r.wms.ubSinStock - r.wms.ubSinMed.reduce((a, b) => a + b, 0) ? ` · ${N(r.wms.ubSin.length - r.wms.ubSinStock - r.wms.ubSinMed.reduce((a, b) => a + b, 0))} sin medalla (fuera del plano)` : ''}).
+      ${r.wms.ubSinAsig ? `<br><b>${N(r.wms.ubSinAsig)} están asignadas a un artículo en el maestro de ubicaciones, pero sin regla de reabastecimiento</b> (sin máximo ni mínimo): tienen dueño, pero nadie las resurte.` : ''}
+      <br><b>${N(r.wms.ubSinStock)} no están asignadas y tienen existencia</b>: el WMS no las resurte; cuando se acaban, el pedido se queda sin ubicación fija.
+      <br><b>${N(r.wms.ubSinVacia)} no están asignadas y están vacías</b>: posiciones libres para amarrar artículos que hoy no tienen slotting
+      (${['oro', 'plata', 'bronce'].map((m, k) => `${N(r.wms.ubSinMed[k])} ${m}`).join(' · ')}${r.wms.ubSinVacia - r.wms.ubSinMed.reduce((a, b) => a + b, 0) ? ` · ${N(r.wms.ubSinVacia - r.wms.ubSinMed.reduce((a, b) => a + b, 0))} sin medalla (fuera del plano)` : ''}).
+      En el Gemelo 3D, indicador “Slotting WMS”, se ven en el plano.
       <button id="sqSinSlot" style="margin-left:6px">Exportar la lista a CSV</button></div>` : ''}
     <details><summary>Ver todos los indicadores${r.wms ? ' y el slotting del WMS' : ''}</summary>
     <table class="tabla compacta" style="max-width:820px"><thead><tr><th>Indicador</th><th class="num">Hoy</th><th class="num">Si se ejecutan las tareas</th></tr></thead><tbody>
@@ -650,7 +652,7 @@ function exportarSinSlot(L) {   // posiciones de picking activas sin artículo a
   const q = (x) => { const s = String(x ?? ''); return /[";\n]/.test(s) && !s.startsWith('="') ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const lin = ['Ubicación;Área;Medalla;Unidades hoy;Artículos que tiene;Situación'];
   for (const r of L) lin.push([`="${E.ubic.cod[r.u]}"`, areaDeCod(E.ubic.cod[r.u]), NOM_MED[r.med], r.q, r.skus.map(i => E.items[i].sku).join(' '),
-    r.q > 0 ? 'Con existencia y sin slotting: el WMS no la resurte' : 'Vacía: disponible para amarrar un artículo'].map(q).join(';'));
+    r.asig ? 'Asignada en el maestro sin regla de reabastecimiento (sin máximo ni mínimo)' : r.q > 0 ? 'Sin asignar y con existencia: el WMS no la resurte' : 'Sin asignar y vacía: disponible para amarrar un artículo'].map(q).join(';'));
   const bl = new Blob(['﻿' + lin.join('\r\n')], { type: 'text/csv;charset=utf-8' }), a = document.createElement('a');
   a.href = URL.createObjectURL(bl); a.download = `picking_sin_slotting_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }

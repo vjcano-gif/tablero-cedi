@@ -32,6 +32,7 @@ const C = {
   punto: ['', '#ffc61a', '#e3e9ed', '#c8691c'],             // puntos de medalla (más vivos para verse sobre cualquier color)
   reab: { '0r': '#e03131', '0n': '#5f1a7a', '1r': '#f76707', '1n': '#ae3ec9', '2r': '#2b8a3e', '2n': '#e599f7', sobra: '#1c7ed6', sv: '#868e96', no: '#d5dce0' },   // reabasto: días que le dura × reserva
   cob: ['#d6261f', '#d6261f', '#f2a900', '#2b8a3e', '#2b8a3e'], cobSV: '#868e96', cobNo: '#d5dce0',   // semáforo: rojo no aguanta el mínimo · amarillo justa · verde bien   // cobertura de la posición de picking: < 1 d · bajo el mínimo · justa · bien · sobrada
+  slotw: { stock: '#e03131', asig: '#ae3ec9', vacia: '#fab005', si: '#2b8a3e' },   // slotting del WMS: sin asignar con stock · asignada sin reabastecimiento · sin asignar vacía · amarrada
   conteo: ['#2b8a3e', '#fab005', '#e8590c', '#c92a2a', '#adb5bd'],          // este año · año anterior · antes · sin fecha · no está en el maestro
   conteoMod: ['#2b8a3e', '#94d82d', '#fab005', '#e8590c', '#c92a2a'],       // 100 % · ≥ 75 % · ≥ 50 % · > 0 % · 0 % contadas este año
 };
@@ -40,17 +41,18 @@ const NOM_VENC = ['Vencido al corte', 'Vence en ≤ 30 días', 'Vence en 31–90
 const NOM_MOV = ['Movimiento en ≤ 7 días', '8–30 días sin movimiento', '31–90 días', '91–180 días', '> 180 días sin movimiento'];
 const NOM_MEZ = ['1 referencia', '2–3 referencias', '4–9 referencias', '10 o más referencias'];
 const NOM_OCM = ['< 25% de posiciones con stock', '25–49%', '50–74%', '75–99%', '100% ocupado'];
-const MODOS = ['antig', 'estado', 'sinventa', 'rot', 'venc', 'ocup', 'mov', 'mezcla', 'clase', 'def', 'zona', 'estiba', 'abc', 'conteo', 'medalla', 'cob', 'reab'];
-const SIEMPRE = new Set(['zona', 'estiba', 'conteo', 'medalla']);   // se colorean también las ubicaciones vacías
+const MODOS = ['antig', 'estado', 'sinventa', 'rot', 'venc', 'ocup', 'mov', 'mezcla', 'clase', 'def', 'zona', 'estiba', 'abc', 'conteo', 'medalla', 'cob', 'reab', 'slotw'];
+const SIEMPRE = new Set(['zona', 'estiba', 'conteo', 'medalla', 'slotw']);   // se colorean también las ubicaciones vacías
 const ABC_K = ['A', 'B', 'C', 'S', 'F', 'P'];
 const ORDEN_Z = ['Picking', 'Picking a todo nivel', 'Modula', 'Reserva', 'Averías', 'Otra / sin zona'];
 const NOM_ABC = { A: 'A · alta frecuencia de picking', B: 'B · media', C: 'C · baja', S: 'Sin venta en 90 días', F: 'Sin fuente de ventas', P: 'Pendiente de clasificación' };
 const LIM_EDAD = [90, 180, 365, 730];
 const NOM_IND = { antig: 'Antigüedad de existencias', estado: 'Estado de inventario', sinventa: 'Stock sin venta', rot: 'Rotación', venc: 'Vencimiento', ocup: 'Ocupación',
   mov: 'Días sin movimiento', mezcla: 'Uni / multiproducto', clase: 'Universo', def: 'Definición en el maestro',
-  zona: 'Zona: picking / picking a todo nivel / reserva', conteo: 'Conteo: ubicaciones contadas este año', estiba: 'Slotting: tipo de estiba', abc: 'Slotting: ABC por frecuencia', medalla: 'Calificación: oro / plata / bronce', cob: 'Slotting: cobertura de la posición de picking', reab: 'Reabasto: días que le dura la posición y reserva' };
+  zona: 'Zona: picking / picking a todo nivel / reserva', conteo: 'Conteo: ubicaciones contadas este año', estiba: 'Slotting: tipo de estiba', abc: 'Slotting: ABC por frecuencia', medalla: 'Calificación: oro / plata / bronce', cob: 'Slotting: cobertura de la posición de picking', reab: 'Reabasto: días que le dura la posición y reserva', slotw: 'Slotting WMS: posiciones de picking con y sin artículo amarrado' };
 const PLACA = new THREE.PlaneGeometry(1, 1);
 const DIAS_REAB = [null, 7, 30];   // cortes de días del reabasto (el primero es E.P.diasCaraMin)
+const ORDEN_SW = ['stock', 'asig', 'vacia', 'si'];   // de peor a mejor
 const ORDEN_REAB = ['0n', '0r', '1n', '1r', '2n', '2r', 'sobra', 'sv', 'no'];   // de más a menos urgente
 // Letras de las placas: cada carácter en una celda; la placa se arma con rectángulos de esta textura (así cada una lleva sus números exactos).
 const GLIFOS = (() => { const chars = ' 0123456789.,:/+-%abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZáéíóúñ▲▼✖', CW = 56, CH = 64, COLS = 16, FILAS = Math.ceil((chars.length + 1) / COLS), W = 1024, H = 512, m = new Map(); let tex = null;
@@ -447,6 +449,7 @@ export function crearMapa(E, U) {
     if (st.color === 'medalla') { if (!r.us.length) return null; const n = [0, 0, 0, 0];
       for (const u of r.us) n[(st.cal.res.get(u) || {}).clase || 0]++;
       let k = 0; for (let i = 1; i < 4; i++) if (n[i] > n[k] || (k === 0 && n[i] > 0)) k = i; return C.medalla[k]; }
+    if (st.color === 'slotw') { let k = null; for (const u of r.us) { const s = slotW(u); if (s && (k == null || ORDEN_SW.indexOf(s) < ORDEN_SW.indexOf(k))) k = s; } return k ? C.slotw[k] : null; }   // en módulos manda la peor
     if (st.color === 'reab') { let mejor = null; for (const u of r.us) { const k = reabK(u); if (k && (mejor == null || ORDEN_REAB.indexOf(k) < ORDEN_REAB.indexOf(mejor))) mejor = k; }
       return mejor ? C.reab[mejor] : null; }
     if (st.color === 'cob') { let k = 9, sv = false; for (const u of r.us) { const c = E.slot.ub[u].cobK; if (c === 'sv') sv = true; else if (c != null && c < k) k = c; }   // en módulos manda la posición que menos aguanta
@@ -489,6 +492,8 @@ export function crearMapa(E, U) {
     else if (st.color === 'medalla') { const P = st.cal.P;
       h = [1, 2, 3].map(k => f(C.medalla[k], MEDALLAS[k])).join('') + f(C.medalla[0], 'Sin calificar (averías, tránsito u otra zona)');
       nota = `Cada área se evalúa por separado (maneja sus propios productos y clientes). Primero la cercanía ${st.cal.origen === 'destello' ? 'a la zona de destelle y empaque que atiende el área' : 'a los muelles'}, en tercios dentro del área: su tercio más cercano = oro (plata si la posición es incómoda), el del medio = plata (bronce si es incómoda), el más lejano = bronce. Incómoda: canasta muy alta (> ${N(P.alcance, U.nf1)} m), estiba de picking en nivel 3 o más, reserva en nivel 5 o más. En módulos, la clase que más se repite.`; }
+    else if (st.color === 'slotw') { h = f(C.slotw.stock, 'Sin asignar y con existencia: el WMS no la resurte') + f(C.slotw.asig, 'Asignada en el maestro, sin regla de reabastecimiento (sin máx. ni mín.)') + f(C.slotw.vacia, 'Sin asignar y vacía: libre para amarrar un artículo') + f(C.slotw.si, 'Con artículo amarrado en el reabastecimiento');
+      nota = E.reab ? 'Solo posiciones de picking activas. Amarrada = tiene al menos un artículo en el archivo de operaciones de reabastecimiento. Reserva, inactivas y otras zonas quedan sin color.' : 'Falta el archivo de operaciones de reabastecimiento: no se puede saber qué posiciones tienen slotting.'; }
     else if (st.color === 'reab') { const P = E.P, d1 = P.diasCaraMin, d2 = DIAS_REAB[1], d3 = DIAS_REAB[2];
       h = f(C.reab['0r'], `< ${d1} d · con reserva → resurtir hoy`) + f(C.reab['0n'], `< ${d1} d · SIN reserva → quiebre: pedir o trasladar`)
         + f(C.reab['1r'], `${d1}–${d2} d · con reserva → programar resurtido`) + f(C.reab['1n'], `${d1}–${d2} d · sin reserva → gestionar compra`)
@@ -697,6 +702,10 @@ export function crearMapa(E, U) {
   const diasRes = (a) => a && a.media > 0 ? a.qRes / a.media : null;
   const colRes = (d) => d < E.P.diasCaraMin ? C.cob[0] : d < E.P.umbralBaja ? C.cob[2] : d <= E.P.umbralSobre ? C.cob[3] : AZUL_P;
   // Reabasto: categoría de una ubicación según los días que le dura lo que tiene y si el artículo tiene stock en reserva.
+  function slotW(u) {   // estado del slotting del WMS de una posición de picking activa: 'si' amarrada · 'stock' sin slotting con existencia · 'vacia' sin slotting y vacía
+    const r = E.reab && E.slot && E.slot.ub[u]; if (!r || !r.pick || (E.ubic.fuera && E.ubic.fuera[u])) return null;
+    return r.reab ? 'si' : r.asig ? 'asig' : r.q > 0 ? 'stock' : 'vacia';
+  }
   function reabK(u) {
     const r = E.slot.ub[u]; if (!r.pick) return E.agUbic.u[u] ? 'no' : null; if (!r.q) return null;
     const dp = datosPlaca(u); if (!dp || dp.hoy == null) return 'sv';
@@ -937,6 +946,9 @@ export function crearMapa(E, U) {
         case 'medalla': { const c = st.cal.res.get(u); if (!c || !q || !E.slot) break; const a = E.slot.ubAbc, CS = a[2][u] + a[3][u];
           if (c.clase === 3 && a[0][u] > q / 2) add(u, 1e6 + a[0][u], 'A en ubicación bronce', `${N(a[0][u])} u de artículos A · ${c.motivo} · ${N(c.d)} m ${st.cal.origen === 'destello' ? 'al destello' : 'a los muelles'}`);
           else if (c.clase === 1 && CS > q / 2) add(u, CS, 'Oro ocupada por C / sin venta', `${N(CS)} u de baja o ninguna venta · liberar para un A`); break; }
+        case 'slotw': { const s = slotW(u); if (s !== 'stock' && s !== 'vacia' && s !== 'asig') break; const r = E.slot.ub[u];
+          if (s === 'asig') { add(u, 5e5 + q, 'Asignada sin reabastecimiento', `Asignada en el maestro, sin máximo ni mínimo en el reabastecimiento${q ? ` · ${N(q)} u` : ' · vacía'}`); break; }
+          add(u, s === 'stock' ? 1e6 + q : 0, s === 'stock' ? 'Sin asignar, con existencia' : 'Sin asignar, vacía', s === 'stock' ? `${N(q)} u de ${[...r.skus].slice(0, 3).map(i => esc(E.items[i].sku)).join(', ')}${r.skus.size > 3 ? ` y ${r.skus.size - 3} más` : ''} · el WMS no la resurte` : 'Libre para amarrar un artículo sin slotting'); break; }
         case 'reab': { const k = reabK(u); if (k !== '0r' && k !== '0n' && k !== '1r' && k !== '1n') break; const dp = datosPlaca(u), a = dp.a;
           const sinRes = k.endsWith('n'), urg = k.startsWith('0');
           add(u, (sinRes ? 2e6 : 1e6) + (urg ? 5e5 : 0) - dp.hoy * 1000, sinRes ? (urg ? 'Quiebre: sin reserva' : 'Bajo y sin reserva') : (urg ? 'Resurtir hoy' : 'Programar resurtido'),
@@ -963,6 +975,7 @@ export function crearMapa(E, U) {
       conteo: ['Ubicaciones con stock sin contar este año', `Programar su conteo cíclico, empezando por las de más unidades. Datos de conteo del maestro hasta el ${fechaCorta((E.meta.calidad.conteo || {}).ultima_fecha)}: confirme en el WMS las que se hayan contado después.`],
       zona: ['Stock fuera de zonas de picking o reserva', 'Ubicaciones con stock cuya zona de recogida no es picking ni reserva (stage, tránsito, ajustes): regularizar o ubicar.'],
       estiba: ['Ajuste del contenedor al volumen', `Estibas de picking llenas por debajo del ${E.P.llenadoMin}% del volumen: pasar el artículo a un contenedor menor (media estiba, cuarto, canasta) y liberar la posición. “Volumen a validar”: revisar el volumen del ERP o la ubicación.`],
+      slotw: ['Picking sin slotting en el WMS', 'Primero las que tienen existencia sin asignar: amarrar ese artículo a la posición en el WMS (con su máximo y mínimo) o sacarlo si no le corresponde. Las asignadas sin reabastecimiento solo necesitan su regla de máximo y mínimo. Las vacías son las posiciones libres para amarrar los artículos con venta que hoy no tienen slotting.'],
       reab: ['Reabasto: posiciones por resurtir', `Primero las que se agotan sin respaldo en reserva (pedir compra o traslado); luego las de menos de ${E.P.diasCaraMin} días con reserva (bajar hoy de la ubicación indicada) y las de ${E.P.diasCaraMin} a ${DIAS_REAB[1]} días (programar).`],
       cob: ['Posiciones de picking que no aguantan el mínimo', `Ni llenas aguantan ${E.P.diasCaraMin} días de venta: obligan a resurtir a diario. Pasar el artículo a una ubicación más grande o abrirle otra cara; mientras tanto, bajar de la reserva indicada. Las tareas con origen y destino están en la pestaña Slotting.`],
       medalla: ['Oro, plata y bronce frente al ABC', 'Las ubicaciones oro (cómodas y cerca de la salida) deben tener los artículos A. Primero traer a oro los A que están en bronce; luego liberar las oro que ocupan artículos C o sin venta.'],

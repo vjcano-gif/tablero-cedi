@@ -565,6 +565,9 @@ export function ubicacionIdeal(E, S, Q, Pin = {}) {
     wms: W && { n: cuenta(f => f.wms), conRegla: cuenta(f => f.wms && f.wms.bien != null), bien: cuenta(f => f.wms && f.wms.bien === true), ventaSin: cuenta(f => f.l90 > 0 && !f.wms),
       sinVenta: cuenta(f => f.wms && f.abc === 'S'), corto: cuenta(f => f.wms && f.wms.corto), fuera: cuenta(f => f.wms && f.wms.fuera), noPick: cuenta(f => f.wms && !f.wms.pick),
       aMal: cuenta(f => f.abc === 'A' && f.wms && f.wms.bien === false),
-      ubPick, ubSin: ubSin.map(r => ({ u: r.u, q: r.q, skus: [...r.skus], med: Q.med[r.u] || 0 })), ubSinStock: ubSin.filter(r => r.q > 0).length, ubSinMed: [1, 2, 3].map(m => ubSin.filter(r => !r.q && Q.med[r.u] === m).length) } };
+      ubPick, ubSin: ubSin.map(r => ({ u: r.u, q: r.q, skus: [...r.skus], med: Q.med[r.u] || 0, asig: r.asig })),
+      ubSinAsig: ubSin.filter(r => r.asig).length,   // asignadas a un artículo en el maestro, pero sin regla de reabastecimiento (sin máximo ni mínimo)
+      ubSinStock: ubSin.filter(r => !r.asig && r.q > 0).length, ubSinVacia: ubSin.filter(r => !r.asig && !r.q).length,
+      ubSinMed: [1, 2, 3].map(m => ubSin.filter(r => !r.asig && !r.q && Q.med[r.u] === m).length) } };
   return { filas, res };
 }
