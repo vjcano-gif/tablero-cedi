@@ -210,6 +210,7 @@ export const TAREAS = {
   RESURTIR: ['Resurtir hoy', 'Bajar de la reserva a la posición de picking: lo que hay hoy alcanza para menos del mínimo.'],
   A_ORO: ['Mover A a oro', 'Artículo A sin ninguna posición de picking oro: cada pedido camina de más.'],
   AMPLIAR: ['Cambiar a ubicación más grande', 'La posición es pequeña para lo que se vende: ni llena aguanta los días mínimos.'],
+  AMARRAR: ['Amarrar donde ya está', 'Ya está en una posición de picking que no tiene slotting: crear ahí su regla de reabastecimiento (máximo y mínimo), sin mover nada.'],
   ASIGNAR: ['Crear posición de picking', 'Se pide con frecuencia y solo está en reserva.'],
   SIN_RESPALDO: ['Sin respaldo en reserva', 'Picking por agotarse y no hay stock en reserva para resurtir: avisar a compras / abastecimiento.'],
   LIBERAR: ['Liberar ubicación oro', 'Ubicación oro ocupada por un artículo C o sin venta: dejarla para un A.'],
@@ -322,6 +323,11 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   for (const a of [...AB, ...art.filter(x => x.nuevo && x.abc === 'C')]) {   // los nuevos que la regla ubica como C van a bronce
     const W = S.reabItem && S.reabItem.size, src = a.resU ?? (W ? a.fueraU : null), qSrc = a.resU != null ? a.resQ : (a.fueraQ || 0);
     if ((W ? a.caras.length : a.qPick > 0) || !(qSrc > 0) || src == null) continue; const it = E.items[a.idx], ar = area[src], need = Math.max(1, Math.ceil((a.media || 0) * minD));
+    // primero amarrar donde ya está: si tiene existencia en una posición de picking que nadie tiene amarrada, se crea ahí la regla (cero movimientos)
+    if (W && a.fueraU != null && !ub[a.fueraU].reab && !usada.has(a.fueraU)) { const u = a.fueraU, mE = med[u] || 0, meta = a.abc === 'A' ? 1 : a.abc === 'B' ? 2 : 3, cD = capEn(u, it);
+      nueva('AMARRAR', (a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45) + 2, a, { de: u, a: u, q: a.fueraQ, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
+        nota: !mE ? 'Posición fuera del plano: validar en piso.' : mE > meta ? `Queda en ${NOM_MED[mE].toLowerCase()}: después, al ordenar, llevarlo a ${meta === 1 ? 'oro' : 'plata u oro'}.` : '' });
+      continue; }
     const dest = buscar(vac.get(ar), it, a.abc === 'C' ? { maxMed: 3, minMed: 3, minCap: need, fam: 'P' } : { maxMed: a.abc === 'A' ? 1 : 2, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: 1, fam: 'P' });
     const cD = dest != null ? (capEn(dest, it) ?? qSrc) : null, q = dest != null ? Math.min(qSrc, cD) : null;
     nueva('ASIGNAR', a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45, a, { de: src, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
@@ -424,10 +430,10 @@ export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}, flujo = 
   const mover = (i, de, a) => { const m = caras.get(i); if (m && m.has(de)) { const q = m.get(de); m.delete(de); m.set(a, (m.get(a) || 0) + q); } };
   const vistos = new Set();
   for (const t of Q.tareas) {
-    if (t.a == null || !['A_ORO', 'AMPLIAR', 'ASIGNAR', 'LIBERAR', 'SIN_VENTA'].includes(t.tipo)) continue;
+    if (t.a == null || !['A_ORO', 'AMPLIAR', 'ASIGNAR', 'AMARRAR', 'LIBERAR', 'SIN_VENTA'].includes(t.tipo)) continue;
     const k = t.i + '|' + t.de; if (vistos.has(k)) continue; vistos.add(k);
     if (t.swap) { let i = -1, q = -1; for (const [j, qj] of S.ub[t.a].qi) if (qj > q) { q = qj; i = j; } if (i >= 0 && t.de != null) mover(i, t.a, t.de); }   // el C del destino pasa al origen
-    if (t.tipo === 'ASIGNAR') caras.set(t.i, new Map([[t.a, t.q || 1]])); else if (t.de != null) mover(t.i, t.de, t.a);
+    if (t.tipo === 'ASIGNAR' || t.tipo === 'AMARRAR') caras.set(t.i, new Map([[t.a, t.q || 1]])); else if (t.de != null) mover(t.i, t.de, t.a);
   }
   const principal = (a, m) => { if (m && m.size) { let b = null, bq = -1; for (const [u, q] of m) if (q > bq) { bq = q; b = u; } return b; } return a.qPick === 0 ? a.resU : null; };
   const idxSku = new Map(E.items.map((it, i) => [it.sku, i]));
@@ -479,7 +485,7 @@ export function capacidadSlotting(E, S, Q, Pin = {}) {
  * un día), ordenados por la probabilidad de que caigan en pedidos hoy según su venta promedio (líneas al día como tasa: 1 − e^−λ).
  * Cantidad a bajar: los días mínimos de cara con la venta diaria, sin pasar de lo que hay en reserva. Cupo: resurtidos al día de la operación. */
 export function bajadaPreventiva(E, S, Q, Pin = {}) {
-  const P = { ...P_SLOT, ...S.P, ...Pin }, asignado = new Set(Q.tareas.filter(t => t.tipo === 'ASIGNAR' && t.a != null).map(t => t.i)), out = [];
+  const P = { ...P_SLOT, ...S.P, ...Pin }, asignado = new Set(Q.tareas.filter(t => (t.tipo === 'ASIGNAR' || t.tipo === 'AMARRAR') && t.a != null).map(t => t.i)), out = [];
   for (const a of S.art) {
     const it = E.items[a.idx], l = it.l90 || 0; if (!(l > 0) || !(a.resQ > 0) || a.resU == null) continue;
     const motivo = a.qPick === 0 ? (asignado.has(a.idx) ? null : 'Sin posición de picking') : a.diasCara != null && a.diasCara < 1 ? 'El picking alcanza para menos de un día' : null;
@@ -549,7 +555,7 @@ export function ubicacionIdeal(E, S, Q, Pin = {}) {
   const ord = { A: 0, B: 1, C: 2, S: 3, P: 4, F: 5 };
   filas.sort((x, y) => String(x.area).localeCompare(String(y.area)) || ord[x.abcArea] - ord[y.abcArea] || y.l90 - x.l90);
   // resumen hoy → con el slotting propuesto
-  const cuenta = (fn) => filas.reduce((s, f) => s + (fn(f) ? 1 : 0), 0), conMov = new Set(Q.tareas.filter(t => t.tipo === 'ASIGNAR' && t.a != null).map(t => t.i));
+  const cuenta = (fn) => filas.reduce((s, f) => s + (fn(f) ? 1 : 0), 0), conMov = new Set(Q.tareas.filter(t => (t.tipo === 'ASIGNAR' || t.tipo === 'AMARRAR') && t.a != null).map(t => t.i));
   const liberadas = Q.tareas.filter(t => ((t.tipo === 'LIBERAR' || t.tipo === 'SIN_VENTA') && t.de != null && Q.med[t.de] === ORO) || (t.tipo === 'A_ORO' && t.swap)).length;
   let asig = 0, asigSin = 0; for (const r of S.ub) if (r.pick && r.asig) { asig++; if (!r.q) asigSin++; }
   // posiciones de picking activas sin ningún artículo amarrado en el reabastecimiento: el WMS no las resurte
