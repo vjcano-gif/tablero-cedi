@@ -320,6 +320,7 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   for (const [ar, lista] of oroCS) for (const u of lista) {
     if (usada.has(u)) continue; let i = -1, q = -1; for (const [j, qj] of ub[u].qi) if (qj > q) { q = qj; i = j; } if (i < 0) continue;
     const a = art[i], it = E.items[i]; if (a.nuevo || (a.abc === 'S' && P.sinVenta === 'dejar')) continue;
+    if (a.abc === 'S' && P.sinVenta === 'reserva') { nueva('SIN_VENTA', 25, a, { de: u, a: null, q, nota: 'Regla de sin venta: pasar a reserva y liberar esta posición de picking.' }); continue; }
     const dest = buscar(vac.get(ar), it, { maxMed: 3, minMed: 3, minCap: q, fam: familia(ub[u].zona), volMin: ub[u].volCm3 });
     nueva('LIBERAR', a.abc === 'S' ? 55 : 50, a, { de: u, a: dest, q, nota: dest == null ? 'Sin bronce vacía en el área: pasar a reserva.' : '' });
   }
@@ -417,7 +418,7 @@ export function ahorroOndas(E, S, Q, calDe, ondas, destellos, Pin = {}, flujo = 
     const z = zf >= 0 ? zf : zonaDestello(E.items[i], destellos), u0 = hoyCara(a), u1 = principal(a, caras.get(i)), c0 = u0 != null && calDe(u0), c1 = u1 != null && calDe(u1);
     if (z < 0 || !zonas[z].punto) { sinZona += dias.length; return; }
     if (!c0 || !c1 || c0.x == null || c1.x == null) { sinPlano += dias.length; return; }
-    const Z = zonas[z], aZ = (c) => Math.abs(c.x - Z.punto[0]) + Math.abs(c.z - Z.punto[1]) + c.sube, d0 = aZ(c0) * dias.length, d1 = aZ(c1) * dias.length;   // al destello del artículo, no al del área
+    const Z = zonas[z], aMuelles = (c) => flujo[c.area] === 'muelles', aZ = (c) => aMuelles(c) ? c.d : Math.abs(c.x - Z.punto[0]) + Math.abs(c.z - Z.punto[1]) + c.sube, d0 = aZ(c0) * dias.length, d1 = aZ(c1) * dias.length;   // al destello del artículo; si su área fluye a muelles, la distancia a la puerta
     Z.arts++; Z.visitas += dias.length; Z.dHoy += d0; Z.dDesp += d1; vis += dias.length; dVisHoy += d0; dVisDesp += d1;
     if (c0.ergo < 3) ergoHoy += dias.length; if (c1.ergo < 3) ergoDesp += dias.length;
     if (!a.caras.length) resHoy += dias.length; if (!caras.get(i)) resDesp += dias.length;

@@ -23,7 +23,7 @@ export function amortiguador(it, P = P_DDMRP) {
   const estado = !(adu > 0) ? 'sinDemanda' : nfp <= 0 ? 'sin' : nfp <= tor ? 'rojo' : nfp <= toy ? 'amarillo' : nfp <= tog ? 'verde' : 'exceso';
   let sugerido = adu > 0 && nfp <= toy ? tog - nfp : 0;
   if (sugerido > 0 && moq > 0) sugerido = Math.ceil(sugerido / moq) * moq;
-  return { adu, dlt, ltPropio: it.lt > 0, moq, cv, flt, fv, rojoBase, rojo, amarillo, verde, tor, toy, tog, mano, orden, calif, canc90: it.canc90 || 0, nfp, prioridad: tog > 0 ? nfp / tog : null, estado, sugerido: Math.ceil(sugerido) };
+  return { adu, dlt, ltPropio: it.lt > 0, moq, cv, flt, fv, rojoBase, rojo, amarillo, verde, tor, toy, tog, mano, orden, calif, canc90: it.canc90 || 0, nfp, prioridad: adu > 0 && tog > 0 ? nfp / tog : null, estado, sugerido: Math.ceil(sugerido) };
 }
 /** Zona de una existencia frente a un amortiguador. */
 export const zonaDe = (q, b) => q <= 0 ? 'sin' : q <= b.tor ? 'rojo' : q <= b.toy ? 'amarillo' : q <= b.tog ? 'verde' : 'exceso';

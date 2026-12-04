@@ -123,15 +123,15 @@ export function instalarCarga() {
     for (const [n, file] of ok.sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name)).entries()) {
       $msg(`Leyendo encabezados ${n + 1} de ${ok.length}: ${file.name}…`);
       try { const m = await llamar('muestra', { file }), enc = vista(m, m.filaEnc).encabezado, firma = firmaEnc(enc), previo = nuevos.find(a => a.firma === firma);
-        const g = guardados[firma], conf = previo ? JSON.parse(JSON.stringify(previo.conf))
+        const g = guardados[firma] || Object.entries(guardados).map(([k2, c2]) => c2 && c2.filaEnc !== m.filaEnc && firmaEnc(vista(m, c2.filaEnc).encabezado) === k2 ? c2 : null).find(Boolean), conf = previo ? JSON.parse(JSON.stringify(previo.conf))
           : g ? { ...g, mapeo: { ...adivinarMapeo(k, vista(m, g.filaEnc ?? m.filaEnc).encabezado), ...g.mapeo } }   // lo guardado manda; los campos nuevos se detectan solos
           : { mapeo: adivinarMapeo(k, enc), filaEnc: m.filaEnc, filtros: [] };
         nuevos.push({ file, muestra: m, conf, firma, fecha: fechaDeNombre(file.name) || isoDe(file.lastModified) });
       } catch (e) { st.ignorados[k].push(`${file.name} (no se pudo leer: ${e.message})`); }
     }
     st.archivos[k] = esCarpeta ? nuevos : [...(st.archivos[k] || []), ...nuevos];
-    if (k === 'inventario' && !st.corte && nuevos[0]) st.corte = new Date(Math.max(...nuevos.map(a => a.file.lastModified))).toISOString().slice(0, 10);
-    if (k === 'articulos' && !st.corteArt && nuevos[0]) st.corteArt = new Date(Math.max(...nuevos.map(a => a.file.lastModified))).toISOString().slice(0, 10);
+    if (k === 'inventario' && !st.corte && nuevos[0]) st.corte = isoDe(Math.max(...nuevos.map(a => a.file.lastModified)));
+    if (k === 'articulos' && !st.corteArt && nuevos[0]) st.corteArt = isoDe(Math.max(...nuevos.map(a => a.file.lastModified)));
     pintar(); $msg(`${nuevos.length} archivo(s) conectados.`);
   }
 

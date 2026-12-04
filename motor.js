@@ -229,6 +229,8 @@ const estiba = (ancho, largo, zona) => zona === 'Modula' ? 'Bandeja Modula' : an
 const cm = (v) => { const x = num(v); return x != null && x > 0 && x < 5000 ? x : null; };
 function codificar(vals) { const cats = [...new Set(vals.map(v => v ?? '(sin dato)'))].sort(); const ix = new Map(cats.map((c, i) => [c, i])); return [vals.map(v => ix.get(v ?? '(sin dato)')), cats]; }
 
+/** Código de artículo que no es un artículo: texto con espacios y sin dígitos (p. ej. “Artículos combinados”, LPN con varios artículos). */
+export const sinArticulo = (sku) => /\s/.test(String(sku).trim()) && !/\d/.test(String(sku));
 /** Lee y une todas las partes de una fuente (un archivo o los archivos de una carpeta), cada una con su propio mapeo. */
 async function leerVarios(lista, msg, avance) {
   const out = [];
@@ -342,10 +344,10 @@ export async function construir(archivos, cfg, avance = () => {}) {
       const msg = `Leyendo salidas ${k + 1} de ${archivos.salidas.length}: ${s.file.name}…`; avance(msg, 0);
       // se agrupa mientras se lee (archivos de varios GB): la fecha queda cruda y se interpreta al final, con todos sus valores distintos
       const crudo = new Map(), lineasCrudo = new Map(), info = {}, otras = [], fechasOtras = new Set(); let filas = 0;
-      const clave = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').trim().split(/[ T]/)[0];
+      const clave = (v) => v instanceof Date ? (isNaN(v) ? '' : new Date(v.getTime() - v.getTimezoneOffset() * 6e4).toISOString().slice(0, 10)) : String(v ?? '').trim().split(/[ T]/)[0];   // en hora local
       // archivo de estado de pedidos: cada estado va a un grupo (enviado = demanda; pendiente = demanda calificada; cancelado = venta no atendida)
       const EST = s.conf.estados || {}, enLista = (l, e) => (l || []).some(x => norm(x) === e), usaEstados = s.conf.mapeo.estado != null && (EST.enviado || []).length > 0;
-      const FL = (cfg.flujos || []).filter(x => x.nombre && (x.prefijos || []).length), usaFlujo = FL.length > 0 && s.conf.mapeo.pedido != null;
+      const FL = (cfg.flujos || []).filter(x => x.nombre && (x.prefijos || []).length), usaFlujo = FL.length > 0;   // sin columna de pedido, todo el archivo es General
       const flujoDe = (ped) => { const t = String(ped ?? '').trim().toUpperCase(); const x = FL.find(z => z.prefijos.some(pf => pf && t.startsWith(String(pf).trim().toUpperCase()))); return x ? x.nombre : 'General'; };
       const crudoF = new Map();   // por flujo (prefijo del pedido): misma suma, separada
       const grupo = (v) => { const e = norm(v); return enLista(EST.enviado, e) ? 'env' : enLista(EST.pendiente, e) ? 'pend' : enLista(EST.cancelado, e) ? 'canc' : null; };
@@ -379,7 +381,8 @@ export async function construir(archivos, cfg, avance = () => {}) {
         if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty; } }
       // pedidos pendientes (demanda calificada: ya vencidos o para el corte) y cancelados de los últimos 90 días
       const nuevoL = (sku) => L[sku] || (L[sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 }); let pendT = 0, califT = 0, cancT = 0, lcancT = 0;
-      for (const a of porArchivo) for (const [g, sku, f, q] of a.otras) { const x = nuevoL(sku);
+      const maxF = porArchivo.map(a => [...a.lineasDia.keys()].sort().at(-1) || ''), ultimo = maxF.reduce((b, f, i) => f >= maxF[b] ? i : b, 0);   // exportaciones que se solapan no duplican pedidos abiertos
+      for (const [ia, a] of porArchivo.entries()) for (const [g, sku, f, q] of a.otras) { const dueño = f && duenio.get(f) ? duenio.get(f).i : ultimo; if (dueño !== ia) continue; const x = nuevoL(sku);
         if (g === 'pend') { x.pend = (x.pend || 0) + q; pendT += q; if (!f || f <= corteV) { x.calif = (x.calif || 0) + q; califT += q; } }
         else if (f && f >= ini90 && f <= corteV) { x.canc90 = (x.canc90 || 0) + q; x.lcanc90 = (x.lcanc90 || 0) + 1; cancT += q; lcancT++; } }
       const resumenEstados = { pendiente: pendT, calificada: califT, cancelado90: cancT, lineasCanceladas90: lcancT, archivos: porArchivo.filter(a => a.estados).map(a => ({ archivo: a.archivo, ...a.estados })) };
@@ -441,7 +444,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
   for (const c of cols) items[c] = [];
   const hayV = ventasInfo.disponible;
   for (const g of gs) { const a = art.get(g.sku) || {}, l = L[g.sku];
-    const v = { sku: g.sku, desc: g.desc, clase: 'M', fam: a.fam ?? null, tipo_utlz: null, sublinea: a.sublinea ?? null, marca: a.marca ?? null, f_alta: a.f_alta ?? null, exist: g.exist, n_ubic: g.ubics.size, n_part: g.n_part,
+    const v = { sku: g.sku, desc: g.desc, clase: sinArticulo(g.sku) ? 'P' : 'M', fam: a.fam ?? null, tipo_utlz: null, sublinea: a.sublinea ?? null, marca: a.marca ?? null, f_alta: a.f_alta ?? null, exist: g.exist, n_ubic: g.ubics.size, n_part: g.n_part,
       q_retenido: g.q_retenido, edad_max: g.edad_max, edad_min: g.edad_min, edad_prom: g.q_fecha ? Math.round(10 * g.edq / g.q_fecha) / 10 : null, q_fecha: g.q_fecha, q_sin_fecha: g.exist - g.q_fecha,
       q_fifo: g.q_fifo, q_cad: g.q_cad, q_vencido: g.q_vencido, venc_min: g.venc_min, mov_min: g.mov_min,
       v30: hayV ? (l ? l.v30 : 0) : null, v90: hayV ? (l ? l.v90 : 0) : null, vprev30: hayV ? (l ? l.vprev30 : 0) : null, l30: hayV ? (l ? l.l30 : 0) : null, l90: hayV ? (l ? l.l90 : 0) : null,
@@ -467,7 +470,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
     maestro: maestroInfo, pendientes: [], rechazados, calidad,
     categorias: CATEGORIAS.map(c => ({ id: c, nombre: NOMBRE_CAT[c] })), estados: eNom, rangos_edad: RANGOS_EDAD.map(r => r[2]),
     zonas: zoN, estibas: teN, estados_ubic_wms: euN, areas: arN, estados_maestro: emN, accesos: acN,
-    clasificacion: { M: gs.length, F: 0, P: 0, manual: 0, regla: 'Todos los artículos del inventario se analizan con sus salidas.' },
+    clasificacion: { M: gs.filter(g => !sinArticulo(g.sku)).length, F: 0, P: gs.filter(g => sinArticulo(g.sku)).length, manual: 0, regla: 'Se analizan todos los artículos del inventario con sus salidas. Sin artículo identificado: el WMS muestra un texto en vez del código (ej. “Artículos combinados”: un LPN con varios artículos sin detalle); sus unidades cuentan en la existencia y en la ocupación de la ubicación, pero no en la demanda ni en el slotting.' },
     config: { estados_disponibles: cfg.estadosDisponibles, areas_no_vendibles: cfg.areasNoVendibles, minutos_actualizacion: 0, leer_archivos_solo_nube: false, dias_tolerancia_hueco_ventas: 4 },
     serie_global_90d: serie, cortes_distintos: true, web: true };
   // ---------- historial de existencias por artículo (una foto por día, p. ej. el contable del ERP): base de DDMRP.

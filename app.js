@@ -17,7 +17,7 @@ const millones = (v) => v == null ? '—' : (Math.abs(v) >= 1e9 ? nf2.format(v /
 const fechaCorta = (s) => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '—';
 const dias = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
 const SIN_FUENTE = '<span class="sf">Sin fuente de ventas</span>';
-const PEND = '<span class="sf">Pendiente de clasificación</span>';
+const PEND = '<span class="sf">Sin artículo identificado</span>';
 
 const P_DEF = { diasObjetivo: 90, umbralBaja: 30, umbralSobre: 180, umbralAntig: 365, ventanaSinVenta: 90, baseMedia: '90', ...P_SLOT };
 export const E = {
@@ -28,10 +28,10 @@ export const E = {
 window.__cedi = E;
 
 const ALERTAS = {
-  CLASIF: 'Pendiente de clasificación', AGOT: 'Riesgo de agotamiento', SINVTA: 'Sin venta observada', SOBRE: 'Exceso de inventario',
+  CLASIF: 'Sin artículo identificado', AGOT: 'Riesgo de agotamiento', SINVTA: 'Sin venta observada', SOBRE: 'Exceso de inventario',
   ANTIG: 'Stock antiguo', RESTR: 'No disponible / restringido',
 };
-const CLASES = { M: 'Artículo', F: 'Sin fuente de ventas', P: 'Pendiente' };
+const CLASES = { M: 'Artículo', F: 'Sin fuente de ventas', P: 'Sin artículo identificado' };
 
 // ------------------------------------------------------------------ carga
 async function cargar() {
@@ -112,6 +112,7 @@ export function recalcular() {
 
 function decidir(it, P, base90, ventanaConfirmada) {
   const etqMedia = base90 ? 'media 90 d' : 'media 30 d';
+  if (it.clase === 'P') return ['Identificar los artículos', `El WMS no dice qué artículo es (“${it.sku}”, p. ej. un LPN con varios artículos): ${N(it.exist)} u en ${N(it.n_ubic)} ubicaciones. No se evalúa demanda ni slotting hasta identificarlos.`, 45];
   if (it.alertas.includes('AGOT')) {
     const sinDisp = it.q_disp === 0 && it.exist > 0;
     return [sinDisp ? 'Liberar o reponer: hay existencia pero nada disponible' : 'Revisar reposición',

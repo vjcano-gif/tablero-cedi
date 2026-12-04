@@ -1207,7 +1207,7 @@ export function crearMapa(E, U) {
       await guardarLayout(); d.close('x'); reconstruir(); encuadreGeneral(); };
     d.addEventListener('close', async () => {
       if (d.returnValue !== 'ok') return;
-      const r = probarFormato(), antes = JSON.stringify([formatoActual().mascara, st.layout.modulas !== false, st.layout.usarPlano !== false]);
+      const r = probarFormato(), antes = JSON.stringify([formatoActual().mascara, st.layout.modulas !== false]);
       if (r && r.f.mascara === 'AARRMMNNPP') delete st.layout.formato;   // formato de siempre: sin guardar, así proceso.py no reprocesa por nada
       else if (r) st.layout.formato = { mascara: r.f.mascara, re_py: r.f.re_py };
       st.layout.usarPlano = false;
@@ -1221,7 +1221,7 @@ export function crearMapa(E, U) {
       if (ds.length) st.layout.destellos = ds; else delete st.layout.destellos;
       const fl = {}; $('#dFlujo').querySelectorAll('select[data-area]').forEach(x => { if (x.value !== 'auto') fl[x.dataset.area] = x.value; });
       if (Object.keys(fl).length) st.layout.flujo = fl; else delete st.layout.flujo;
-      if (JSON.stringify([r ? r.f.mascara : formatoActual().mascara, st.layout.modulas !== false, st.layout.usarPlano]) !== antes) {
+      if (JSON.stringify([r ? r.f.mascara : formatoActual().mascara, st.layout.modulas !== false]) !== antes) {   // solo el formato o las Modulas cambian qué ubicaciones existen
         await guardarLayout(); location.reload(); return; }   // otro formato cambia qué ubicaciones existen: se recarga todo el mapa
       for (const [id, k] of Object.entries(campos)) { const v = +$('#' + id).value; if (v > 0) st.layout[k] = v; }
       { const MA = {}; $('#dMedArea').querySelectorAll('tr[data-a]').forEach(tr => { const o = {}; tr.querySelectorAll('input').forEach(i => { if (+i.value > 0) o[i.dataset.k] = +i.value; }); if (Object.keys(o).length) MA[tr.dataset.a] = o; });
