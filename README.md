@@ -56,6 +56,8 @@ En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una
   - Calidad, cobertura de las posiciones de picking y tareas de reubicación.
   - Antes de proponer tareas pregunta la regla para artículos nuevos (cuándo lo son y dónde ubicarlos) para los sin venta (sacarlos de oro, a bronce, a reserva o dejarlos) y para los C que solo están en reserva.
   - Capacidad de picking instalada frente a la requerida, por medalla y por área.
+  - Tamaño de ubicación sugerido: con la capacidad volumétrica de cada ubicación y la caja de cada artículo (unidades por caja × volumen), en cajas completas.
+  - Flujos de demanda por prefijo del pedido (ej. maquila vs. general): cada flujo con su propio slotting y sus áreas.
   - Bajada preventiva: sin datos de las olas, lista lo que conviene bajar de reserva al inicio del turno según la venta promedio.
   - Ahorro estimado para picking por ondas, medido hacia las zonas de destelle y empaque que se configuren.
 

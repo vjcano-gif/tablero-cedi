@@ -48,7 +48,9 @@ export const NOM_COB = ['Menos de 1 día: se resurte más de una vez al día', '
 export function capacidadEn(E, r, it, q, f) {
   if (!(it.vol_u > 0) || !r.volCm3) return { cap: q, est: true };
   let otros = 0; for (const [j, qj] of r.qi) if (j !== it.idx) otros += qj * (E.items[j].vol_u || 0);
-  return { cap: Math.max(q, Math.floor((r.volCm3 * f - otros) / it.vol_u)), est: false };
+  const libre = r.volCm3 * f - otros;
+  if (it.u_caja > 1) { const cajas = Math.floor(libre / (it.u_caja * it.vol_u)); return { cap: Math.max(q, cajas * it.u_caja), est: false, cajas }; }   // en cajas completas
+  return { cap: Math.max(q, Math.floor(libre / it.vol_u)), est: false };
 }
 export const areaDeCod = (cod) => { const p = parseUbic(cod); return p ? p.area : 'Otras'; };
 
@@ -61,7 +63,7 @@ export function calcularSlotting(E, Pin = {}) {
     const base = n == null ? null : (n - 1) * h;            // altura estimada de la base de la ubicación (m)
     const pick = ZONAS_PICKING.includes(zona);
     const dorada = zona === 'Modula' || (pick && base != null && base <= P.alturaDorada);
-    const volCm3 = E.ubic.w[u] && E.ubic.l[u] && E.ubic.h[u] ? E.ubic.w[u] * E.ubic.l[u] * E.ubic.h[u] : null;
+    const volCm3 = (E.ubic.cv && E.ubic.cv[u]) || (E.ubic.w[u] && E.ubic.l[u] && E.ubic.h[u] ? E.ubic.w[u] * E.ubic.l[u] * E.ubic.h[u] : null);   // capacidad volumétrica del WMS; si no, alto × largo × ancho
     return { u, zona, estiba: estibas[E.ubic.te[u]], enPlano: areaDeCod(cod) !== 'Otras', pick, dorada, base, volCm3, skus: new Set(), qi: new Map(), q: 0, volUsado: 0, volCompleto: true, cob: null, cobHoy: null, cobI: null, cobK: null };
   });
   for (let d = 0; d < E.det.u.length; d++) {
@@ -464,4 +466,26 @@ export function bajadaPreventiva(E, S, Q, Pin = {}) {
   out.sort((x, y) => y.prob - x.prob || y.lineasDia - x.lineasDia);
   out.forEach((x, k) => { x.n = k + 1; x.enCupo = !(P.capResurt > 0) || k < P.capResurt; });
   return { lista: out, lineasDia: out.reduce((t, x) => t + x.lineasDia, 0), probables: out.filter(x => x.prob >= 0.5).length };
+}
+
+/** Tamaño de ubicación sugerido para cada artículo con venta y posición de picking: con su caja (unidades por caja × volumen unitario),
+ * cuántas cajas necesita para los días mínimos y máximos de cara, y cuál es el tamaño de ubicación (capacidad volumétrica) más pequeño
+ * de los que hay en picking que las recibe. Compara con la ubicación que tiene hoy (la cara con más unidades). */
+export function tamanoSugerido(E, S, Pin = {}) {
+  const P = { ...P_SLOT, ...S.P, ...Pin }, f = P.aprovecha / 100;
+  const tam = new Map(); for (const r of S.ub) if (r.pick && r.enPlano && r.volCm3) { const k = Math.round(r.volCm3); const t = tam.get(k) || { vol: k, total: 0, libres: 0 }; t.total++; if (!r.q) t.libres++; tam.set(k, t); }
+  const tamanos = [...tam.values()].sort((a, b) => a.vol - b.vol), filas = [], cuenta = { pequena: 0, adecuada: 0, grande: 0, sinDato: 0 };
+  for (const a of S.art) {
+    const it = E.items[a.idx]; if (!(a.media > 0) || !a.caras.length) continue;
+    const cara = a.caras.reduce((x, y) => y.q > x.q ? y : x), r = S.ub[cara.u], u = it.u_caja > 1 ? it.u_caja : 1, vCaja = it.vol_u > 0 ? u * it.vol_u : null;
+    if (!vCaja || !r.volCm3) { cuenta.sinDato++; continue; }
+    const cajasMin = Math.max(1, Math.ceil(a.media * P.diasCaraMin / u)), cajasMax = Math.max(cajasMin, Math.ceil(a.media * P.diasCaraMax / u));
+    const caben = (vol) => Math.floor(vol * f / vCaja), hoy = caben(r.volCm3), sug = tamanos.find(t => caben(t.vol) >= cajasMin) || tamanos[tamanos.length - 1];
+    const veredicto = hoy < cajasMin ? 'pequena' : sug && sug.vol < r.volCm3 && hoy > 2 * cajasMax ? 'grande' : 'adecuada'; cuenta[veredicto]++;
+    filas.push({ i: a.idx, abc: a.abc, u: cara.u, media: a.media, uCaja: u, vCaja, cajasMin, cajasMax, volHoy: r.volCm3, cajasHoy: hoy, diasHoy: hoy * u / a.media,
+      volSug: sug ? sug.vol : null, cajasSug: sug ? caben(sug.vol) : null, libresSug: sug ? sug.libres : 0, veredicto, alcanza: sug ? caben(sug.vol) >= cajasMin : false });
+  }
+  const orden = { pequena: 0, grande: 1, adecuada: 2 };
+  filas.sort((x, y) => orden[x.veredicto] - orden[y.veredicto] || (E.items[y.i].l90 || 0) - (E.items[x.i].l90 || 0));
+  return { filas, cuenta, tamanos };
 }

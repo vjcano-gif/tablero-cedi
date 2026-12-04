@@ -15,7 +15,7 @@ const NOMBRES = { sku: 'Artículo', desc: 'Descripción', ubic: 'Ubicación', ar
   retencion: 'En retención (sí/no)', f_rec: 'Fecha de recepción', f_fifo: 'Fecha FIFO', f_cad: 'Fecha de caducidad', f_mov: 'Último movimiento', est_ubic: 'Estado de la ubicación',
   cod: 'Ubicación', estado_m: 'Estado de la ubicación', alto: 'Alto (cm)', largo: 'Largo / fondo (cm)', ancho: 'Ancho / frente (cm)', acceso: 'Acceso', categoria: 'Tipo de ubicación',
   zona_rec: 'Zona de recogida', f_conteo: 'Fecha de conteo', costo: 'Costo unitario', valor: 'Valor', erp_total: 'Saldo contable', erp_disp: 'Saldo disponible', erp_reserv: 'Saldo reservado',
-  erp_restr: 'Saldo restringido', disp: 'Disponible', solic: 'Cantidad solicitada', fecha_dem: 'Fecha de demanda', lt: 'Lead time (días)', moq: 'Lote mínimo', en_orden: 'Órdenes abiertas / en tránsito', sublinea: 'Sublínea / categoría', marca: 'Marca', fam: 'Familia', peso_u: 'Peso unitario', vol_u: 'Volumen unitario', f_alta: 'Fecha de alta', fecha: 'Fecha' };
+  erp_restr: 'Saldo restringido', disp: 'Disponible', solic: 'Cantidad solicitada', pedido: 'Número de pedido', cap_max: 'Capacidad máxima (cm³)', cap_tipo: 'Tipo de capacidad', u_caja: 'Unidades por caja', fecha_dem: 'Fecha de demanda', lt: 'Lead time (días)', moq: 'Lote mínimo', en_orden: 'Órdenes abiertas / en tránsito', sublinea: 'Sublínea / categoría', marca: 'Marca', fam: 'Familia', peso_u: 'Peso unitario', vol_u: 'Volumen unitario', f_alta: 'Fecha de alta', fecha: 'Fecha' };
 
 let worker = null, sec = 0; const pend = new Map();
 function llamar(op, args, alAvance) {
@@ -80,6 +80,9 @@ export function instalarCarga() {
       ${f.k === 'historial' && l.length ? `<p class="nota-mini"><b>${new Set(l.map(a => a.fecha)).size} días</b>, del ${esc([...l.map(a => a.fecha)].sort()[0])} al ${esc([...l.map(a => a.fecha)].sort().at(-1))}. Varios archivos con la misma fecha se suman.</p>` : ''}
       ${f.k === 'maestro' ? `<div class="rejilla-form"><label>Palabras que identifican zonas de reserva (en la zona de recogida)<input id="cgReserva" value="${esc(localStorage.getItem('cedi.palReserva') ?? 'almacenamiento, reabasto, respaldo, reserva, altura')}"></label></div>
         <p class="nota-mini">Una ubicación cuya zona de recogida tenga alguna de estas palabras es <b>reserva</b> (de ahí se baja con equipo); las demás de picking son <b>picking</b>. Ej.: si lo de alturas lo baja un montacargas, deje “altura”. Después de procesar, en Fuentes y calidad se ve qué quedó en cada zona.</p>` : ''}
+      ${f.k === 'salidas' ? `<div class="nota" style="margin-top:8px"><b>Flujos de demanda por prefijo del pedido</b> (opcional): si una parte de la demanda sale de otras áreas, sepárela; cada flujo tiene su propio slotting.
+        Una línea por flujo: <code>Nombre: prefijos: áreas</code>. Ej.: <code>Maquila: PET, PEE, PEA: M</code>. Lo que no coincida es el flujo <b>General</b>, en las demás áreas. Requiere la columna de número de pedido.
+        <textarea id="cgFlujos" rows="2" style="width:100%;font-family:monospace">${esc(localStorage.getItem('cedi.flujos') || '')}</textarea></div>` : ''}
       ${l.length > 1 && f.k !== 'historial' ? `<p class="nota-mini"><b>${l.length} archivos</b> se unirán. Los que tienen los mismos encabezados comparten el mapeo: corrija uno y se aplica a todos.</p>` : ''}
       ${l.map((a, i) => tarjeta(f.k, i, a)).join('')}`;
   };
@@ -120,7 +123,9 @@ export function instalarCarga() {
     for (const [n, file] of ok.sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name)).entries()) {
       $msg(`Leyendo encabezados ${n + 1} de ${ok.length}: ${file.name}…`);
       try { const m = await llamar('muestra', { file }), enc = vista(m, m.filaEnc).encabezado, firma = firmaEnc(enc), previo = nuevos.find(a => a.firma === firma);
-        const conf = previo ? JSON.parse(JSON.stringify(previo.conf)) : guardados[firma] || { mapeo: adivinarMapeo(k, enc), filaEnc: m.filaEnc, filtros: [] };
+        const g = guardados[firma], conf = previo ? JSON.parse(JSON.stringify(previo.conf))
+          : g ? { ...g, mapeo: { ...adivinarMapeo(k, vista(m, g.filaEnc ?? m.filaEnc).encabezado), ...g.mapeo } }   // lo guardado manda; los campos nuevos se detectan solos
+          : { mapeo: adivinarMapeo(k, enc), filaEnc: m.filaEnc, filtros: [] };
         nuevos.push({ file, muestra: m, conf, firma, fecha: fechaDeNombre(file.name) || isoDe(file.lastModified) });
       } catch (e) { st.ignorados[k].push(`${file.name} (no se pudo leer: ${e.message})`); }
     }
@@ -146,6 +151,7 @@ export function instalarCarga() {
       t.querySelector('[data-enc]').onchange = (e) => { a.conf.filaEnc = Math.max(0, +e.target.value || 0) - 1; a.conf.mapeo = adivinarMapeo(k, encDe(a)); propagar(k, a); pintar(); };
       t.querySelector('[data-quitar]').onclick = () => { st.archivos[k].splice(+t.dataset.i, 1); pintar(); }; });
     d.querySelectorAll('.tarjeta[data-k="historial"] [data-fecha]').forEach(x => { x.onclick = (e) => e.stopPropagation(); x.onchange = () => { st.archivos.historial[+x.closest('.tarjeta').dataset.i].fecha = x.value; pintar(); }; });
+    const fj = d.querySelector('#cgFlujos'); if (fj) fj.onchange = () => localStorage.setItem('cedi.flujos', fj.value);
     const rv = d.querySelector('#cgReserva'); if (rv) rv.onchange = () => localStorage.setItem('cedi.palReserva', rv.value);
     const c = d.querySelector('#cgCorte'); if (c) c.onchange = () => st.corte = c.value;
     const ca = d.querySelector('#cgCorteArt'); if (ca) ca.onchange = () => st.corteArt = ca.value;
@@ -158,7 +164,8 @@ export function instalarCarga() {
     localStorage.setItem('cedi.estadosDisp', estados); localStorage.setItem('cedi.noVend', noVend);
     for (const [k, l] of Object.entries(st.archivos)) for (const a of l) recordarMapeo(k, encDe(a), a.conf);
     const lista = (s) => s.split(',').map(x => x.trim()).filter(Boolean), partes = (k) => (st.archivos[k] || []).map(a => ({ file: a.file, conf: k === 'salidas' ? { ...a.conf, sinRepetidas: a.conf.sinRepetidas !== false } : a.conf, ...(k === 'historial' ? { fecha: a.fecha } : {}) }));   // salidas: repetidas fuera, salvo que se desmarque
-    const L = layoutActual(), cfg = { bodega, estadosDisponibles: lista(estados), areasNoVendibles: lista(noVend).map(x => x.toLowerCase()), palabrasReserva: lista(localStorage.getItem('cedi.palReserva') ?? 'almacenamiento, reabasto, respaldo, reserva, altura').map(x => x.toLowerCase()), patron: L && L.formato ? L.formato.re_py : '.+' };
+    const L = layoutActual(), cfg = { bodega, estadosDisponibles: lista(estados), areasNoVendibles: lista(noVend).map(x => x.toLowerCase()), palabrasReserva: lista(localStorage.getItem('cedi.palReserva') ?? 'almacenamiento, reabasto, respaldo, reserva, altura').map(x => x.toLowerCase()),
+      flujos: (localStorage.getItem('cedi.flujos') || '').split('\n').map(l => l.split(':').map(x => x.trim())).filter(p => p[0] && p[1]).map(([nombre, pre, ar]) => ({ nombre, prefijos: lista(pre).map(x => x.toUpperCase()), areas: lista(ar || '').map(x => x.toUpperCase()) })), patron: L && L.formato ? L.formato.re_py : '.+' };
     const archivos = { inventario: partes('inventario'), maestro: partes('maestro'), articulos: partes('articulos'), historial: partes('historial'), salidas: partes('salidas'), corte: st.corte, corteArticulos: st.corteArt || st.corte };
     const prog = d.querySelector('#cgProg'); prog.hidden = false; d.querySelector('#cgProcesar').disabled = true;
     try {

@@ -4,7 +4,7 @@ import { crearMapa } from './mapa.js';
 import { instalarCarga } from './carga.js';
 import { crearDDMRP } from './ddmrp.js';
 import { instalarAyuda } from './ayuda.js';
-import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, capacidadSlotting, bajadaPreventiva, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
+import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, capacidadSlotting, bajadaPreventiva, tamanoSugerido, areaDeCod, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
@@ -38,7 +38,7 @@ async function cargar() {
   const r = await fetch('/api/datos');
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'No hay datos'); }
   const j = await r.json();
-  E.meta = j.meta; E.det = j.det; E.ubic = j.ubic; E.firma = j.meta.firma;
+  E.meta = j.meta; E.det = j.det; E.ubic = j.ubic; E.firma = j.meta.firma; E.paqFlujos = j.flujos || null; E.cacheFlujo = {};
   const c = j.items, n = c.sku.length, claves = Object.keys(c);
   E.items = Array.from({ length: n }, (_, i) => { const o = { idx: i }; for (const k of claves) o[k] = c[k][i]; return o; });
   E.detPorItem = Array.from({ length: n }, () => []);
@@ -495,11 +495,59 @@ function enlazarPolitica() {
   };
 }
 
+// Slotting por flujo de demanda (prefijo del pedido): los artículos con la demanda de ese flujo y solo las ubicaciones de sus áreas
+function vistaFlujo(n) {
+  const F = E.paqFlujos, pi = F.porItem[n], ar = F.areas[n] || {}, dentro = (a) => ar.solo ? ar.solo.includes(a) : !(ar.excepto || []).includes(a);
+  const items = E.items.map((it, i) => ({ ...it, v30: pi.v30[i], v90: pi.v90[i], vprev30: pi.vprev30[i], l30: pi.l30[i], l90: pi.l90[i], cv90: pi.cv90[i] }));
+  const zonas = [...E.meta.zonas]; let io = zonas.indexOf('Otra / sin zona'); if (io < 0) { io = zonas.length; zonas.push('Otra / sin zona'); }
+  const zo = E.ubic.zo.map((z, u) => dentro(areaDeCod(E.ubic.cod[u])) ? z : io);   // fuera de sus áreas: no cuenta para este slotting
+  return { ...E, items, ubic: { ...E.ubic, zo }, meta: { ...E.meta, zonas } };
+}
+function slottingDelFlujo() {
+  const n = E.paqFlujos ? (E.flujoSlot && E.paqFlujos.porItem[E.flujoSlot] ? E.flujoSlot : 'General') : null, cal = E.mapa.st.cal;
+  if (!n) return { EF: E, S: E.slot, Q: calidad(), n: null };
+  const c = E.cacheFlujo[n];
+  if (c && c.slot === E.slot && c.cal === cal) return c;
+  const EF = vistaFlujo(n), S = calcularSlotting(EF, E.P), Q = calidadSlotting(EF, S, (u) => cal.res.get(u), E.P);
+  return E.cacheFlujo[n] = { EF, S, Q, n, slot: E.slot, cal };
+}
+function selectorFlujo(n) {
+  if (!n) return '';
+  const F = E.paqFlujos, desc = (x) => { const a = F.areas[x] || {}; return a.solo ? 'áreas ' + a.solo.join(', ') : 'todas las áreas' + ((a.excepto || []).length ? ' menos ' + a.excepto.join(', ') : ''); };
+  return `<div class="tarjeta"><div class="filtros"><label>Slotting de<select id="sqFlujo">${F.nombres.map(x => `<option value="${esc(x)}" ${x === n ? 'selected' : ''}>${esc(x)} · ${esc(desc(x))}</option>`).join('')}</select></label>
+    <span class="nota-mini">Cada flujo usa solo la demanda de sus pedidos (${F.nombres.filter(x => x !== 'General').map(x => `${esc(x)}: ${esc((F.prefijos[x] || []).join(', '))}`).join(' · ')}; General: los demás) y solo reubica dentro de sus áreas. El mapa 3D y las fichas de artículo usan la demanda total.</span></div></div>`;
+}
+function tarjetaTamano(T) {
+  const k = T.cuenta, cm3 = (v) => v == null ? '—' : v >= 1e6 ? N(v / 1e6, nf2) + ' m³' : N(v / 1000, nf0) + ' L';
+  const NOMV = { pequena: ['Pequeña', '#c92a2a'], adecuada: ['Adecuada', '#2b8a3e'], grande: ['Grande para lo que vende', '#1c7ed6'] };
+  return `<div class="tarjeta"><h2>Tamaño de ubicación sugerido (capacidad volumétrica y cajas)</h2>
+    <div class="nota-mini">Para cada artículo con venta y posición de picking: su caja = unidades por caja × volumen unitario. Necesita cajas para ${E.P.diasCaraMin} a ${E.P.diasCaraMax} días de venta. La ubicación sugerida es la de menor capacidad (de las que hay en picking) donde caben las cajas de ${E.P.diasCaraMin} días, con ${E.P.aprovecha} % del volumen aprovechable. Capacidad de la ubicación: la volumétrica del WMS; si no viene, alto × largo × ancho.</div>
+    <div class="kpis"><div class="kpi rojo"><span class="t">Ubicación pequeña</span><span class="v">${N(k.pequena)}</span><span class="s">no caben las cajas de ${E.P.diasCaraMin} días</span></div>
+      <div class="kpi verde"><span class="t">Adecuada</span><span class="v">${N(k.adecuada)}</span><span class="s">artículos</span></div>
+      <div class="kpi azul"><span class="t">Grande para lo que vende</span><span class="v">${N(k.grande)}</span><span class="s">cabe en una más pequeña y le sobra más del doble</span></div>
+      <div class="kpi"><span class="t">Sin dato</span><span class="v">${N(k.sinDato)}</span><span class="s">sin volumen del artículo o de la ubicación</span></div></div>
+    <details><summary>Tamaños de ubicación de picking que hay (${N(T.tamanos.length)})</summary><table class="tabla compacta"><thead><tr><th class="num">Capacidad</th><th class="num">Posiciones</th><th class="num">Vacías</th></tr></thead><tbody>
+      ${T.tamanos.map(t => `<tr><td class="num">${cm3(t.vol)}</td><td class="num">${N(t.total)}</td><td class="num">${N(t.libres)}</td></tr>`).join('')}</tbody></table></details>
+    <div class="envoltura-tabla" style="max-height:380px"><table class="tabla compacta"><thead><tr><th>Artículo</th><th>Clase</th><th class="num">Venta/día</th><th class="num">Und/caja</th><th class="num">Caja</th><th>Ubicación hoy</th><th class="num">Capacidad hoy</th><th class="num">Cajas hoy</th><th class="num">Cajas necesarias</th><th class="num">Tamaño sugerido</th><th class="num">Cajas</th><th class="num">Vacías de ese tamaño</th><th>Veredicto</th></tr></thead><tbody>
+      ${T.filas.slice(0, 300).map(x => { const it = E.items[x.i]; return `<tr class="clic" data-tm="${x.i}"><td><b>${esc(it.sku)}</b><br><span class="nota-mini">${esc((it.desc || '').slice(0, 36))}</span></td><td>${esc(x.abc)}</td><td class="num">${N(x.media, nf1)}</td><td class="num">${N(x.uCaja)}</td><td class="num">${cm3(x.vCaja)}</td>
+        <td>${enlU(x.u)}</td><td class="num">${cm3(x.volHoy)}</td><td class="num">${N(x.cajasHoy)}</td><td class="num">${N(x.cajasMin)}–${N(x.cajasMax)}</td><td class="num">${cm3(x.volSug)}</td><td class="num">${N(x.cajasSug)}</td><td class="num">${N(x.libresSug)}</td>
+        <td><b style="color:${NOMV[x.veredicto][1]}">${NOMV[x.veredicto][0]}</b></td></tr>`; }).join('')}</tbody></table></div>
+    <div class="fila botones"><button id="tmCsv">Exportar (${N(T.filas.length)})</button></div></div>`;
+}
+function enlazarTamano(T) {
+  document.querySelectorAll('[data-tm]').forEach(tr => tr.onclick = (e) => { if (e.target.closest('[data-ub]')) return; abrirItem(+tr.dataset.tm); });
+  const b = $('#tmCsv'); if (!b) return;
+  b.onclick = () => { const q = (x) => x == null ? '' : typeof x === 'number' ? String(Math.round(x * 100) / 100).replace('.', ',') : /[";\n]/.test(x) ? '"' + String(x).replace(/"/g, '""') + '"' : x;
+    const l = [['Artículo', 'Descripción', 'Clase', 'Venta diaria', 'Unidades por caja', 'Volumen caja cm3', 'Ubicación hoy', 'Capacidad hoy cm3', 'Cajas que caben hoy', 'Cajas mínimas', 'Cajas máximas', 'Capacidad sugerida cm3', 'Cajas que caben', 'Vacías de ese tamaño', 'Veredicto'].join(';'),
+      ...T.filas.map(x => { const it = E.items[x.i]; return [it.sku, it.desc, x.abc, x.media, x.uCaja, x.vCaja, E.ubic.cod[x.u], x.volHoy, x.cajasHoy, x.cajasMin, x.cajasMax, x.volSug, x.cajasSug, x.libresSug, x.veredicto].map(q).join(';'); })];
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + l.join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = `tamano_ubicacion_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+}
+
 async function vSlotting() {
   const v = $('#v-slotting');
   if (!E.mapa.st.cal) { v.innerHTML = '<div class="tarjeta">Calculando las medallas del plano…</div>'; await E.mapa.asegurarModelo(); if (E.vista !== 'slotting') return; }
   if (E.slot.fmt !== firmaFormato()) recalcular();   // el slotting se calculó antes de leer el formato de códigos de la bodega
-  const Q = calidad(), S = E.slot, P = E.P, k = S.kpi, c = k.cob, T = Q.total, m = E.meta;
+  const { EF, S, Q, n: flujo } = slottingDelFlujo(), P = E.P, k = S.kpi, c = k.cob, T = Q.total, m = E.meta;
   const F = E.filtros.tareas || (E.filtros.tareas = { tipo: '', area: '', zona: '', texto: '', ver: 'az', lim: 100 });
   const pct = (a, b) => b ? N(100 * a / b, nf1) + ' %' : '—';
   const num = (id, t, paso) => `<label>${t}<input type="number" id="sq_${id}" value="${P[id]}" step="${paso}" min="0" style="width:84px"></label>`;
@@ -511,12 +559,14 @@ async function vSlotting() {
     <td class="num">${pct(g.lAm[1], g.lA)}</td><td class="num">${pct(g.lAm[2], g.lA)}</td><td class="num">${pct(g.lAm[3] + g.lAm[0], g.lA)}</td>
     <td class="num">${cobH(g.cobMed)}</td><td class="num">${g.bajo ? `<b style="color:#c92a2a">${N(g.bajo)}</b>` : '0'}${g.crit ? ` <span class="nota-mini">(${N(g.crit)} &lt; 1 d)</span>` : ''}</td><td class="num">${N(g.resurt, nf1)}</td><td class="num">${N(g.tareas)}</td></tr>`;
   if (E.ondas === undefined) { E.ondas = await fetch('/api/ondas').then(r => r.json()).catch(() => null); if (E.vista !== 'slotting') return; }
-  const sobra = P.capResurt > 0 ? c.resurt - P.capResurt : null, Ah = ahorroSlotting(E, S, Q, P), km = (m) => N(m / 1000, nf1) + ' km';
-  const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(E, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P, E.mapa.st.layout.flujo || {}) : null;
+  const sobra = P.capResurt > 0 ? c.resurt - P.capResurt : null, Ah = ahorroSlotting(EF, S, Q, P), km = (m) => N(m / 1000, nf1) + ' km';
+  const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(EF, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P, E.mapa.st.layout.flujo || {}) : null;
   v.innerHTML = `
   ${tarjetaPolitica(S)}
-  ${tarjetaCapacidad(capacidadSlotting(E, S, Q, P))}
-  ${tarjetaBajada(bajadaPreventiva(E, S, Q, P))}
+  ${selectorFlujo(flujo)}
+  ${tarjetaCapacidad(capacidadSlotting(EF, S, Q, P))}
+  ${tarjetaTamano(tamanoSugerido(EF, S, P))}
+  ${tarjetaBajada(bajadaPreventiva(EF, S, Q, P))}
   <div class="tarjeta"><h2>Slotting · calidad, cobertura de las posiciones y tareas</h2>
     <div class="nota-mini">Meta: <b>las ubicaciones oro con los artículos A</b> (los que más líneas de pedido generan) y <b>cada posición de picking con tamaño para aguantar al menos ${P.diasCaraMin} días</b> de venta sin resurtir.
     <b>Cobertura de la posición</b> = unidades que caben (volumen de la ubicación × ${P.aprovecha} % ÷ volumen unitario del ERP; nunca menos de lo que ya tiene guardado) ÷ venta diaria de 90 d. Si el artículo tiene varias caras, se suman.
@@ -581,7 +631,8 @@ async function vSlotting() {
   $('#sqTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vSlotting.t2); vSlotting.t2 = setTimeout(cambio, 200); };
   v.querySelectorAll('[data-tt]').forEach(el => el.onclick = () => { F.tipo = F.tipo === el.dataset.tt ? '' : el.dataset.tt; $('#sqTipo').value = F.tipo; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   v.querySelectorAll('tr[data-ga].clic').forEach(el => el.onclick = () => { F.area = el.dataset.ga === 'Todas' ? '' : el.dataset.ga; F.zona = el.dataset.gz === 'Todas' ? '' : el.dataset.gz; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
-  enlazarPolitica(); enlazarBajada(bajadaPreventiva(E, S, Q, P));
+  enlazarPolitica(); enlazarBajada(bajadaPreventiva(EF, S, Q, P)); enlazarTamano(tamanoSugerido(EF, S, P));
+  const sf = $('#sqFlujo'); if (sf) sf.onchange = () => { E.flujoSlot = sf.value; vSlotting(); };
   $('#sqAplicar').onclick = () => { for (const id of ['diasCaraMin', 'diasCaraMax', 'aprovecha', 'capResurt', 'velPick', 'minResurt']) { const x = +$('#sq_' + id).value; if (x > 0 || (id === 'capResurt' && x === 0)) E.P[id] = x; }
     localStorage.setItem('cedi.params', JSON.stringify(E.P)); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
   pintar(); vSlottingDetalle();

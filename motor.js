@@ -33,6 +33,8 @@ export const CAMPOS = {
     categoria: ['categoria de tipo de ubicacion', 'tipo de ubicacion', 'categoria'],
     zona_rec: ['zona de recogida', 'zona de picking', 'zona'],
     f_conteo: ['fecha de recuento', 'fecha de conteo', 'ultimo conteo'],
+    cap_max: ['capacidad maxima', 'capacidad volumetrica', 'volumen maximo'],
+    cap_tipo: ['codigo de capacidad de ubicacion', 'tipo de capacidad'],
   },
   articulos: {
     sku: ['articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
@@ -50,6 +52,7 @@ export const CAMPOS = {
     f_alta: ['fecha alta', 'f alta', 'fecha de creacion'],
     lt: ['lead time', 'tiempo de reposicion', 'tiempo de entrega', 'dias de entrega', 'plazo de entrega', 'lt'],
     moq: ['lote minimo', 'cantidad minima', 'minimo de compra', 'moq'],
+    u_caja: ['relacion', 'unidades por caja', 'und por caja', 'unidades por empaque', 'empaque'],
     en_orden: ['ordenes abiertas', 'en transito', 'pedido abierto', 'cantidad en orden', 'en orden', 'por recibir'],
   },
   historial: {
@@ -64,6 +67,7 @@ export const CAMPOS = {
     estado: ['estado satf', 'estado de la linea', 'estado del pedido', 'estado de linea', 'estado'],
     solic: ['cant solic', 'cantidad solicitada', 'cantidad pedida', 'cant pedida'],
     fecha_dem: ['f demanda', 'fecha de demanda', 'fecha del pedido', 'fecha pedido', 'fecha requerida'],
+    pedido: ['nº ped', 'n° ped', 'no ped', 'nro pedido', 'numero de pedido', 'num pedido', 'pedido', 'orden de venta', 'documento'],
   },
 };
 export const REQUERIDOS = { inventario: ['sku', 'ubic', 'qty'], maestro: ['cod'], articulos: ['sku'], historial: ['sku', 'qty'], salidas: ['fecha', 'sku', 'qty'] };
@@ -312,7 +316,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
     const a = archivos.articulos, filas = await leerVarios(a, 'Leyendo artículos…', avance), corteA = archivos.corteArticulos || corte;
     for (const r of filas) { const sku = txt(r.sku); if (!sku || art.has(sku)) continue;
       const o = { costo: num(r.costo), valor: num(r.valor), erp_total: num(r.erp_total), erp_disp: num(r.erp_disp), erp_reserv: num(r.erp_reserv), erp_restr: num(r.erp_restr),
-        sublinea: txt(r.sublinea), marca: txt(r.marca), fam: txt(r.fam), peso_u: num(r.peso_u), vol_u: num(r.vol_u), f_alta: fecha(r.f_alta, 'dmy'), lt: num(r.lt), moq: num(r.moq), en_orden: num(r.en_orden) };
+        sublinea: txt(r.sublinea), marca: txt(r.marca), fam: txt(r.fam), peso_u: num(r.peso_u), vol_u: num(r.vol_u), f_alta: fecha(r.f_alta, 'dmy'), lt: num(r.lt), moq: num(r.moq), en_orden: num(r.en_orden), u_caja: num(r.u_caja) };
       if (o.valor == null && o.costo != null && o.erp_total != null) o.valor = o.costo * o.erp_total;
       art.set(sku, o); }
     const conWms = [...art.keys()].filter(s => G.has(s));
@@ -330,6 +334,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
 
   // ---------- salidas (ventas y traslados): día → archivo dueño (el que más líneas trae ese día), sin duplicar exportaciones que se solapan
   let ventasInfo = { disponible: false }, serie = [], diarias = [];
+  const LF = {};   // demanda por flujo: { flujo: { sku: { v30, v90, … } } }
   const L = {};
   if (archivos.salidas && archivos.salidas.length) {
     const porArchivo = [];
@@ -340,19 +345,25 @@ export async function construir(archivos, cfg, avance = () => {}) {
       const clave = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').trim().split(/[ T]/)[0];
       // archivo de estado de pedidos: cada estado va a un grupo (enviado = demanda; pendiente = demanda calificada; cancelado = venta no atendida)
       const EST = s.conf.estados || {}, enLista = (l, e) => (l || []).some(x => norm(x) === e), usaEstados = s.conf.mapeo.estado != null && (EST.enviado || []).length > 0;
+      const FL = (cfg.flujos || []).filter(x => x.nombre && (x.prefijos || []).length), usaFlujo = FL.length > 0 && s.conf.mapeo.pedido != null;
+      const flujoDe = (ped) => { const t = String(ped ?? '').trim().toUpperCase(); const x = FL.find(z => z.prefijos.some(pf => pf && t.startsWith(String(pf).trim().toUpperCase()))); return x ? x.nombre : 'General'; };
+      const crudoF = new Map();   // por flujo (prefijo del pedido): misma suma, separada
       const grupo = (v) => { const e = norm(v); return enLista(EST.enviado, e) ? 'env' : enLista(EST.pendiente, e) ? 'pend' : enLista(EST.cancelado, e) ? 'canc' : null; };
       await leer(s.file, s.conf, p => avance(msg, p), (r) => { filas++; const g = usaEstados ? grupo(r.estado) : 'env'; if (!g) return;
         if (g !== 'env') { const sku = txt(r.sku), sol = num(r.solic) ?? num(r.qty) ?? 0, q = Math.max(0, sol - (r.solic != null ? num(r.qty) || 0 : 0)); if (!sku || !(q > 0)) return;
           const fd = clave(r.fecha_dem ?? r.fecha); if (fd) fechasOtras.add(fd); otras.push([g, sku, fd, q]); return; }   // lo que falta por enviar de la línea
         const sku = txt(r.sku), q = num(r.qty), f = clave(r.fecha); if (!f) return;
         lineasCrudo.set(f, (lineasCrudo.get(f) || 0) + 1); if (!sku || !(q > 0)) return;
-        const k = sku + '|' + f, o = crudo.get(k); if (o) { o.qty += q; o.lineas++; } else crudo.set(k, { sku, f, qty: q, lineas: 1 }); }, info);
+        const k = sku + '|' + f, o = crudo.get(k); if (o) { o.qty += q; o.lineas++; } else crudo.set(k, { sku, f, qty: q, lineas: 1 });
+        if (usaFlujo) { const fl = flujoDe(r.pedido), kf = k + '|' + fl, x = crudoF.get(kf); if (x) { x.qty += q; x.lineas++; } else crudoF.set(kf, { sku, f, fl, qty: q, lineas: 1 }); } }, info);
       const todasF = [...new Set([...lineasCrudo.keys(), ...fechasOtras])], orden = ordenFechas(todasF), aFecha = new Map(todasF.map(f => [f, fecha(/^\d+(\.\d+)?$/.test(f) ? +f : f, orden)]));
       const ag = new Map(), lineasDia = new Map(); let malas = 0;
       for (const [f, n] of lineasCrudo) { const d = aFecha.get(f); if (d) lineasDia.set(d, (lineasDia.get(d) || 0) + n); else malas += n; }
       for (const o of crudo.values()) { const d = aFecha.get(o.f); if (!d) continue; const k = o.sku + '|' + d, x = ag.get(k);
         if (x) { x.qty += o.qty; x.lineas += o.lineas; } else ag.set(k, { sku: o.sku, fecha: d, qty: o.qty, lineas: o.lineas }); }
-      porArchivo.push({ archivo: s.file.name, ag, lineasDia, filas, malas, repetidas: info.repetidas, otras: otras.map(([g, sku, fd, q]) => [g, sku, fd ? aFecha.get(fd) || null : null, q]), estados: usaEstados ? EST : null });
+      const agF = new Map(); for (const o of crudoF.values()) { const d = aFecha.get(o.f); if (!d) continue; const k = o.sku + '|' + d + '|' + o.fl, x = agF.get(k);
+        if (x) { x.qty += o.qty; x.lineas += o.lineas; } else agF.set(k, { sku: o.sku, fecha: d, fl: o.fl, qty: o.qty, lineas: o.lineas }); }
+      porArchivo.push({ archivo: s.file.name, agF, ag, lineasDia, filas, malas, repetidas: info.repetidas, otras: otras.map(([g, sku, fd, q]) => [g, sku, fd ? aFecha.get(fd) || null : null, q]), estados: usaEstados ? EST : null });
     }
     const duenio = new Map(); for (const [i, a] of porArchivo.entries()) for (const [f, n] of a.lineasDia) { const d = duenio.get(f); if (!d || n > d.n) duenio.set(f, { i, n }); }
     const salidas = []; for (const [i, a] of porArchivo.entries()) for (const o of a.ag.values()) if (duenio.get(o.fecha).i === i) salidas.push(o);
@@ -362,6 +373,10 @@ export async function construir(archivos, cfg, avance = () => {}) {
         // cada (artículo, día) es único: un día pertenece a un solo archivo
         if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty;
         if (!g.ult || o.fecha > g.ult) g.ult = o.fecha; }
+      // demanda por flujo (prefijo del pedido): mismas ventanas, con las salidas de los pedidos de cada flujo
+      if (porArchivo.some(a => a.agF.size)) { for (const [i, a] of porArchivo.entries()) for (const o of a.agF.values()) { if (duenio.get(o.fecha).i !== i) continue;
+        const M = LF[o.fl] || (LF[o.fl] = {}), g = M[o.sku] || (M[o.sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, sq90: 0 });
+        if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty; } }
       // pedidos pendientes (demanda calificada: ya vencidos o para el corte) y cancelados de los últimos 90 días
       const nuevoL = (sku) => L[sku] || (L[sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 }); let pendT = 0, califT = 0, cancT = 0, lcancT = 0;
       for (const a of porArchivo) for (const [g, sku, f, q] of a.otras) { const x = nuevoL(sku);
@@ -397,7 +412,8 @@ export async function construir(archivos, cfg, avance = () => {}) {
     avance('Leyendo maestro de ubicaciones…', 0);
     const mt = archivos.maestro, filas = await leerVarios(mt, 'Leyendo ubicaciones…', avance), ord = ordenFechas(filas.slice(0, 5000).map(r => r.f_conteo));
     for (const r of filas) { const cod = txt(r.cod); if (!cod) continue; const u = U.get(cod) || { cod, con_stock: 0 };
-      Object.assign(u, { area: txt(r.area) || u.area, estado_m: txt(r.estado_m), alto: cm(r.alto), largo: cm(r.largo), ancho: cm(r.ancho), acceso: txt(r.acceso), categoria: txt(r.categoria), zona_rec: txt(r.zona_rec), f_conteo: fecha(r.f_conteo, ord), en_maestro: 1 });
+      Object.assign(u, { area: txt(r.area) || u.area, estado_m: txt(r.estado_m), alto: cm(r.alto), largo: cm(r.largo), ancho: cm(r.ancho), acceso: txt(r.acceso), categoria: txt(r.categoria), zona_rec: txt(r.zona_rec), f_conteo: fecha(r.f_conteo, ord), en_maestro: 1,
+        cap: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e9 && (!t || t.includes('volumen')) ? c : null; })() });   // capacidad volumétrica (cm³) del WMS
       U.set(cod, u); }
     maestroInfo = { disponible: true, archivo: nombres(mt), filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
   }
@@ -421,7 +437,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
   avance('Armando el tablero…', 1);
   const gs = [...G.values()].sort((a, b) => a.sku < b.sku ? -1 : 1), idxItem = new Map(gs.map((g, i) => [g.sku, i])), idxUb = new Map(ub.map((u, i) => [u.cod, i]));
   const items = {}, cols = ['sku', 'desc', 'clase', 'fam', 'tipo_utlz', 'sublinea', 'marca', 'f_alta', 'exist', 'n_ubic', 'n_part', 'q_disp', 'q_recog', 'q_rest', 'q_carga', 'q_caduc', 'q_novend', 'q_otro', 'q_retenido',
-    'edad_max', 'edad_min', 'edad_prom', 'q_fecha', 'q_sin_fecha', 'q_fifo', 'q_cad', 'q_vencido', 'venc_min', 'mov_min', 'r0', 'r1', 'r2', 'r3', 'r4', 'v30', 'v90', 'vprev30', 'l30', 'l90', 'peso_u', 'vol_u', 'ult_venta', 'ult_fuente', 'erp_total', 'erp_disp', 'erp_reserv', 'erp_restr', 'costo', 'valor', 'lt', 'moq', 'en_orden', 'cv90', 'pend', 'dem_calif', 'canc90', 'lcanc90'];
+    'edad_max', 'edad_min', 'edad_prom', 'q_fecha', 'q_sin_fecha', 'q_fifo', 'q_cad', 'q_vencido', 'venc_min', 'mov_min', 'r0', 'r1', 'r2', 'r3', 'r4', 'v30', 'v90', 'vprev30', 'l30', 'l90', 'peso_u', 'vol_u', 'ult_venta', 'ult_fuente', 'erp_total', 'erp_disp', 'erp_reserv', 'erp_restr', 'costo', 'valor', 'lt', 'moq', 'en_orden', 'u_caja', 'cv90', 'pend', 'dem_calif', 'canc90', 'lcanc90'];
   for (const c of cols) items[c] = [];
   const hayV = ventasInfo.disponible;
   for (const g of gs) { const a = art.get(g.sku) || {}, l = L[g.sku];
@@ -430,7 +446,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
       q_fifo: g.q_fifo, q_cad: g.q_cad, q_vencido: g.q_vencido, venc_min: g.venc_min, mov_min: g.mov_min,
       v30: hayV ? (l ? l.v30 : 0) : null, v90: hayV ? (l ? l.v90 : 0) : null, vprev30: hayV ? (l ? l.vprev30 : 0) : null, l30: hayV ? (l ? l.l30 : 0) : null, l90: hayV ? (l ? l.l90 : 0) : null,
       peso_u: a.peso_u ?? null, vol_u: a.vol_u ?? null, ult_venta: l ? l.ult : null, ult_fuente: l ? 'Archivos de salidas cargados' : null,
-      erp_total: a.erp_total ?? null, erp_disp: a.erp_disp ?? null, erp_reserv: a.erp_reserv ?? null, erp_restr: a.erp_restr ?? null, costo: a.costo ?? null, valor: a.valor ?? null, lt: a.lt ?? null, moq: a.moq ?? null, en_orden: a.en_orden ?? null,
+      erp_total: a.erp_total ?? null, erp_disp: a.erp_disp ?? null, erp_reserv: a.erp_reserv ?? null, erp_restr: a.erp_restr ?? null, costo: a.costo ?? null, valor: a.valor ?? null, lt: a.lt ?? null, moq: a.moq ?? null, en_orden: a.en_orden ?? null, u_caja: a.u_caja > 0 ? a.u_caja : null,
       pend: l && l.pend ? l.pend : (hayV ? 0 : null), dem_calif: l && l.calif ? l.calif : (hayV ? 0 : null), canc90: l && l.canc90 ? l.canc90 : (hayV ? 0 : null), lcanc90: l && l.lcanc90 ? l.lcanc90 : (hayV ? 0 : null),
       cv90: l && l.v90 > 0 ? Math.sqrt(Math.max(0, l.sq90 / 90 - (l.v90 / 90) ** 2)) / (l.v90 / 90) : null };   // variabilidad de la demanda diaria (90 días de calendario, sin venta = 0)
     for (const c of CATEGORIAS) v['q_' + c.toLowerCase()] = g.q[c] || 0;
@@ -443,7 +459,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
   const cod = (k) => codificar(ub.map(u => u[k] ?? null));
   const [ar, arN] = cod('area'), [emC, emN] = cod('estado_m'), [acC, acN] = cod('acceso'), [euC, euN] = cod('est_ubic'), [zoC, zoN] = cod('zona'), [teC, teN] = cod('estiba');
   const ubic = { cod: ub.map(u => u.cod), zo: zoC, te: teC, eu: euC, ar, em: emC, ac: acC, m: ub.map(u => u.en_maestro ? 1 : 0),
-    h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null) };
+    h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null), cv: ub.map(u => u.cap || null) };
   const firma = `${hoy}-${Date.now().toString(36)}`;
   const meta = { generado: new Date().toLocaleString('es-CO'), firma, unidad_negocio: cfg.bodega || 'Mi bodega', hoy,
     wms: { archivo: nombres(inv), corte, rezago_dias: diasEntre(hoy, corte), evidencia_corte: 'Fecha de corte indicada al cargar el inventario', filas: crudo.length, partidas: w.length, articulos: gs.length, unidades: w.reduce((t, x) => t + x.qty, 0) },
@@ -462,7 +478,17 @@ export async function construir(archivos, cfg, avance = () => {}) {
   const hf = [...porFecha.keys()].sort(), hs = [...new Set([...porFecha.values()].flatMap(m => [...m.keys()]))].sort();
   const historial = { fechas: hf, sku: hs, total: hs.map(s => hf.map(f => { const v = porFecha.get(f).get(s); return v ? v[0] : 0; })), disp: hs.map(s => hf.map(f => { const v = porFecha.get(f).get(s); return v ? v[1] : 0; })) };
   meta.historial = { fotos: hf.length, desde: hf[0], hasta: hf.at(-1) };
-  return { paquete: { meta, items, ubic, det }, diarias, historial };
+  // demanda por flujo, alineada con los artículos (slotting separado por flujo: cada uno con sus áreas)
+  let flujos = null;
+  if (Object.keys(LF).length) { const nombres = ['General', ...(cfg.flujos || []).map(x => x.nombre).filter(n => n && n !== 'General')], porItem = {};
+    for (const n of nombres) { const M = LF[n] || {}, o = { v30: [], v90: [], vprev30: [], l30: [], l90: [], cv90: [] };
+      for (const g of gs) { const x = M[g.sku]; o.v30.push(x ? x.v30 : 0); o.v90.push(x ? x.v90 : 0); o.vprev30.push(x ? x.vprev30 : 0); o.l30.push(x ? x.l30 : 0); o.l90.push(x ? x.l90 : 0);
+        o.cv90.push(x && x.v90 > 0 ? Math.sqrt(Math.max(0, x.sq90 / 90 - (x.v90 / 90) ** 2)) / (x.v90 / 90) : null); }
+      porItem[n] = o; }
+    const resto = (cfg.flujos || []).flatMap(x => x.areas || []);
+    flujos = { nombres, areas: Object.fromEntries(nombres.map(n => [n, n === 'General' ? { excepto: resto } : { solo: ((cfg.flujos || []).find(x => x.nombre === n) || {}).areas || [] }])),
+      prefijos: Object.fromEntries((cfg.flujos || []).map(x => [x.nombre, x.prefijos])), porItem }; }
+  return { paquete: { meta, items, ubic, det, flujos }, diarias, historial };
 }
 
 // ---------------------------------------------------------------- mensajes del hilo principal
