@@ -218,7 +218,8 @@ export const TAREAS = {
 export const NOM_MED = ['Sin calificar', 'Oro', 'Plata', 'Bronce'];
 const familia = (zona) => zona === 'Modula' ? 'M' : 'P';   // una Modula solo se cambia por otra bandeja de Modula
 
-const grupoVacio = (area, zona) => ({ area, zona, def: 0, con: 0, med: [0, 0, 0, 0], oroCon: 0, oroA: 0, oroB: 0, oroCS: 0, oroVac: 0, lTot: 0, lA: 0, lAm: [0, 0, 0, 0],
+// occ[medalla][clase]: posiciones con stock por medalla (0 sin calificar, 1 oro, 2 plata, 3 bronce) y clase dominante (0 A, 1 B, 2 C o sin venta, 3 otra); lm[clase][medalla]: líneas 90 d
+const grupoVacio = (area, zona) => ({ area, zona, occ: [0, 1, 2, 3].map(() => [0, 0, 0, 0]), vacM: [0, 0, 0, 0], lm: [0, 1, 2].map(() => [0, 0, 0, 0]), def: 0, con: 0, med: [0, 0, 0, 0], oroCon: 0, oroA: 0, oroB: 0, oroCS: 0, oroVac: 0, lTot: 0, lA: 0, lAm: [0, 0, 0, 0],
   cobs: [], bajo: 0, crit: 0, abCon: 0, abBajo: 0, resurt: 0, tareas: 0 });
 /** Puntaje 0–100 de un grupo: 50 % A en oro (plata vale la mitad) · 25 % oro sin C ni sin venta · 25 % caras de A y B que aguantan el mínimo. */
 export function puntaje(g) {
@@ -231,7 +232,7 @@ export function puntaje(g) {
 export function sumarGrupos(gs, area = 'Todas', zona = 'Todas') {
   const t = grupoVacio(area, zona);
   for (const g of gs) { for (const k of ['def', 'con', 'oroCon', 'oroA', 'oroB', 'oroCS', 'oroVac', 'lTot', 'lA', 'bajo', 'crit', 'abCon', 'abBajo', 'resurt', 'tareas']) t[k] += g[k];
-    for (let k = 0; k < 4; k++) { t.med[k] += g.med[k]; t.lAm[k] += g.lAm[k]; } for (const c of g.cobs) t.cobs.push(c); }
+    for (let k = 0; k < 4; k++) { t.med[k] += g.med[k]; t.lAm[k] += g.lAm[k]; t.vacM[k] += g.vacM[k]; for (let j = 0; j < 4; j++) t.occ[k][j] += g.occ[k][j]; for (let j = 0; j < 3; j++) t.lm[j][k] += g.lm[j][k]; } for (const c of g.cobs) t.cobs.push(c); }
   t.cobs.sort((x, y) => x - y); return cerrarGrupo(t);
 }
 function cerrarGrupo(g) { g.cobMed = g.cobs.length ? g.cobs[Math.floor(g.cobs.length / 2)] : null; Object.assign(g, puntaje(g)); return g; }
@@ -249,8 +250,8 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   const vac = new Map(), oroCS = new Map(), push = (M, k, u) => { let l = M.get(k); if (!l) M.set(k, l = []); l.push(u); };
   for (const r of ub) {
     if (!r.pick) continue; const u = r.u, x = g(u), m = med[u]; x.def++; x.med[m]++;
-    if (!r.q) { if (m === 1) x.oroVac++; if (libre(u)) push(vac, area[u], u); continue; }
-    x.con++; const k = domK(u);
+    if (!r.q) { x.vacM[m]++; if (m === 1) x.oroVac++; if (libre(u)) push(vac, area[u], u); continue; }
+    x.con++; const k = domK(u); x.occ[m][k === 'A' ? 0 : k === 'B' ? 1 : k === 'C' || k === 'S' ? 2 : 3]++;
     if (m === 1) { x.oroCon++; if (k === 'A') x.oroA++; else if (k === 'B') x.oroB++; else if (k === 'C' || k === 'S') { x.oroCS++; push(oroCS, area[u], u); } }
     if (r.cob != null) { x.cobs.push(r.cob); if (r.cob < minD) x.bajo++; if (r.cob < 1) x.crit++;
       if (k === 'A' || k === 'B') { x.abCon++; if (r.cob < minD) x.abBajo++; } }
@@ -258,6 +259,7 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   for (const a of art) { const l90 = E.items[a.idx].l90 || 0; if (!a.caras.length) continue;
     for (const c of a.caras) { const x = g(c.u), p = a.qPick > 0 ? c.q / a.qPick : 0;
       x.lTot += l90 * p; if (a.abc === 'A') { x.lA += l90 * p; x.lAm[med[c.u]] += l90 * p; }
+      const j = a.abc === 'A' ? 0 : a.abc === 'B' ? 1 : a.abc === 'C' ? 2 : -1; if (j >= 0) x.lm[j][med[c.u]] += l90 * p;
       if (a.resurt != null) x.resurt += a.resurt / a.caras.length; } }
   const porDist = (x, y) => med[x] - med[y] || dist[x] - dist[y];
   for (const l of vac.values()) l.sort(porDist); for (const l of oroCS.values()) l.sort(porDist);
@@ -553,6 +555,7 @@ export function ubicacionIdeal(E, S, Q, Pin = {}) {
   const res = {
     aFuera: [cuenta(f => f.abc === 'A' && !f.bien), cuenta(f => f.abc === 'A' && !f.bienDesp)],
     bFuera: [cuenta(f => f.abc === 'B' && !f.bien), cuenta(f => f.abc === 'B' && !f.bienDesp)],
+    csOro: [cuenta(f => (f.abc === 'C' || f.abc === 'S') && f.bien === false), cuenta(f => (f.abc === 'C' || f.abc === 'S') && f.bienDesp === false)],
     sinPick: [cuenta(f => f.l90 > 0 && !f.pick), cuenta(f => f.l90 > 0 && !f.pick && !conMov.has(f.i))],
     oroCS: [Q.total.oroCS, Math.max(0, Q.total.oroCS - liberadas)],
     bien: [cuenta(f => f.bien === true), cuenta(f => f.bienDesp === true)], conRegla: cuenta(f => f.bien != null), asig, asigSin,
