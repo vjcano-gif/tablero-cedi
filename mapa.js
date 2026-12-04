@@ -5,7 +5,7 @@ import { crearCaminata } from './caminar.js?v=20261121f';   // versión: obliga 
 import { calificar, CLASES as MEDALLAS } from './calificacion.js';
 import { instalarGuiaGemelo } from './gemelo_guia.js';
 import { claseCob, TAREAS, zonaDestello } from './slotting.js';
-import { ESTIBA_M, configurarModulas, nombreModula, modulaDeRack, mezanine, muelles, construirModelo, cajaUbic, cajaModulo, parseUbic, claveModulo, aMundo, esquinasMundo, LAYOUT_DEFECTO, capacidadRegla, areaModulas, compilarMascara, configurarFormato, detectarFormato, formatoActual } from './geometria.js';
+import { ESTIBA_M, medidasDe, configurarModulas, nombreModula, modulaDeRack, mezanine, muelles, construirModelo, cajaUbic, cajaModulo, parseUbic, claveModulo, aMundo, esquinasMundo, LAYOUT_DEFECTO, capacidadRegla, areaModulas, compilarMascara, configurarFormato, detectarFormato, formatoActual } from './geometria.js';
 
 const $ = (s) => document.querySelector(s);
 const LIMITE_PLACAS = 9000;        // hasta esta cantidad de ubicaciones a la vista las placas llevan texto; con más, solo el color
@@ -340,8 +340,8 @@ export function crearMapa(E, U) {
       const eje = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.02, b.z0 - 1), new THREE.Vector3(0, 0.02, b.z1 + 1)]), new THREE.LineBasicMaterial({ color: '#12404f' }));
       fijo.add(eje);
       for (const rk of a.area === areaModulas() ? [] : a.racks.values()) {   // las Modulas llevan su propio letrero, sin R01…
-        const t = etiqueta('R' + String(rk.rack).padStart(2, '0'), 1.1); t.position.set(rk.x0 - 1.6, 0.8, rk.z + st.modelo.layout.fondo / 2); t.userData.rotulo = true; t.visible = st.rotulos; fijo.add(t);
-        const t2 = etiqueta('R' + String(rk.rack).padStart(2, '0'), 1.1); t2.position.set(rk.x1 + 1.6, 0.8, rk.z + st.modelo.layout.fondo / 2); t2.userData.rotulo = true; t2.visible = st.rotulos; fijo.add(t2);
+        const t = etiqueta('R' + String(rk.rack).padStart(2, '0'), 1.1); t.position.set(rk.x0 - 1.6, 0.8, rk.z + rk.fondo / 2); t.userData.rotulo = true; t.visible = st.rotulos; fijo.add(t);
+        const t2 = etiqueta('R' + String(rk.rack).padStart(2, '0'), 1.1); t2.position.set(rk.x1 + 1.6, 0.8, rk.z + rk.fondo / 2); t2.userData.rotulo = true; t2.visible = st.rotulos; fijo.add(t2);
       }
       for (let m = 1; m <= (a.area === areaModulas() ? 0 : a.maxMod); m += (m === 1 ? 4 : 5)) { const t = etiqueta('M' + String(m).padStart(2, '0'), 0.9, '#5d6f79'); t.position.set(a.xStart[m] + a.gridW[m] / 2, 0.3, b.z0 - 1.6); t.userData.rotulo = true; t.visible = st.rotulos; fijo.add(t); }
       const ta = etiqueta((a.area === areaModulas() ? 'MODULAS' : 'ÁREA ' + a.area), a.area === areaModulas() ? 1.4 : Math.max(3, (b.x1 - b.x0) / 28), '#ffffff', '#12404f'); ta.position.set((b.x0 + b.x1) / 2, b.y1 + 5, b.z0 - 3); fijo.add(ta);   // sin “· ubicación esquemática”: menos texto
@@ -757,7 +757,7 @@ export function crearMapa(E, U) {
   function encuadreGeneral(superior = false) {
     const F = st.filtros, cajas = [];
     for (const a of st.modelo.areas.values()) { if (!areaOk(a.area)) continue;
-      if (F.rack !== '' && a.racks.has(+F.rack)) { const rk = a.racks.get(+F.rack); cajas.push({ area: a.area, b: { ...a.bbox, x0: rk.x0, x1: rk.x1, z0: rk.z, z1: rk.z + st.modelo.layout.fondo } }); } else cajas.push({ area: a.area, b: a.bbox }); }
+      if (F.rack !== '' && a.racks.has(+F.rack)) { const rk = a.racks.get(+F.rack); cajas.push({ area: a.area, b: { ...a.bbox, x0: rk.x0, x1: rk.x1, z0: rk.z, z1: rk.z + rk.fondo } }); } else cajas.push({ area: a.area, b: a.bbox }); }
     encuadrar(cajaMundo(cajas), superior);
   }
 
@@ -1110,7 +1110,7 @@ export function crearMapa(E, U) {
     st.vista = 'ubi'; $('#mVista').value = 'ubi'; pintar(); seleccionarUbic(u);
     const b = cajaUbic(st.modelo, cod);
     if (b) {   // cámara dentro del pasillo, de frente a la cara del rack (rack 00 y pares miran a +Z; impares a −Z)
-      const org = st.modelo.origenes[p.area], dir = p.rack % 2 === 0 ? 1 : -1, d = Math.max(1.5, st.modelo.layout.pasillo - 0.4);
+      const org = st.modelo.origenes[p.area], dir = p.rack % 2 === 0 ? 1 : -1, d = Math.max(1.5, medidasDe(st.modelo.layout, p.area).pasillo - 0.4);   // el pasillo propio del área
       const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, zc = dir > 0 ? b.z1 : b.z0;
       controls.target.set(...aMundo(org, [cx, cy, (b.z0 + b.z1) / 2]));
       camera.position.set(...aMundo(org, [cx - 3.4, cy + 1.5, zc + dir * Math.min(d, 2.3)]));
