@@ -359,7 +359,8 @@ export async function construir(archivos, cfg, avance = () => {}) {
     if (salidas.length) {
       const corteV = salidas.reduce((m, o) => o.fecha > m ? o.fecha : m, ''), ini30 = sumarDias(corteV, -29), ini90 = sumarDias(corteV, -89), prevIni = sumarDias(corteV, -59), prevFin = sumarDias(ini30, -1);
       for (const o of salidas) { const g = L[o.sku] || (L[o.sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 });
-        if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; }   // cada (artículo, día) es único: un día pertenece a un solo archivo if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty;
+        // cada (artículo, día) es único: un día pertenece a un solo archivo
+        if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty;
         if (!g.ult || o.fecha > g.ult) g.ult = o.fecha; }
       // pedidos pendientes (demanda calificada: ya vencidos o para el corte) y cancelados de los últimos 90 días
       const nuevoL = (sku) => L[sku] || (L[sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 }); let pendT = 0, califT = 0, cancT = 0, lcancT = 0;
