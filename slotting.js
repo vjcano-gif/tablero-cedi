@@ -94,7 +94,8 @@ export function calcularSlotting(E, Pin = {}) {
 
   // ---- slotting amarrado del WMS (operaciones de reabastecimiento): artículo → ubicación con máximo en unidades
   const reabItem = new Map();
-  if (E.reab) E.reab.i.forEach((i, k) => { const u = E.reab.u[k], r = ub[u]; if (!r || (E.ubic.fuera && E.ubic.fuera[u])) return;   // en un flujo, solo lo amarrado en sus áreas (r.reab || (r.reab = new Map())).set(i, E.reab.max[k]);
+  // en un flujo, solo cuenta lo amarrado en sus áreas
+  if (E.reab) E.reab.i.forEach((i, k) => { const u = E.reab.u[k], r = ub[u]; if (!r || (E.ubic.fuera && E.ubic.fuera[u])) return; (r.reab || (r.reab = new Map())).set(i, E.reab.max[k]);
     let l = reabItem.get(i); if (!l) reabItem.set(i, l = []); l.push({ u, max: E.reab.max[k], min: E.reab.min[k] }); });
   // ---- artículos
   const art = E.items.map(it => {
@@ -115,12 +116,18 @@ export function calcularSlotting(E, Pin = {}) {
   });
 
   // ---- capacidad de cada cara de picking (unidades que caben) y la reserva con más inventario de cada artículo
-  const f = P.aprovecha / 100;
+  const f = P.aprovecha / 100, W = reabItem.size > 0;   // con el slotting del WMS, las caras de picking son las ubicaciones amarradas (la ejecución real)
+  if (W) for (const [i, l] of reabItem) { const a = art[i], it = E.items[i];
+    for (const w of l) { const r = ub[w.u], q = r.qi.get(i) || 0, c = capacidadEn(E, r, it, q, f); a.caras.push({ u: w.u, q, cap: c.cap, est: c.est, max: w.max, min: w.min }); a.capPick += c.cap; if (c.est) a.capEst = true; }
+    a.qPick = a.caras.reduce((t, c) => t + c.q, 0); a.qDorada = a.caras.reduce((t, c) => t + (ub[c.u].dorada ? c.q : 0), 0);
+    a.diasCara = a.media > 0 && a.qPick > 0 ? a.qPick / a.media : null; a.pctDorada = a.qPick > 0 ? 100 * a.qDorada / a.qPick : null; }
+  if (W) for (const a of art) if (!reabItem.has(a.idx)) { a.qPick = 0; a.qDorada = 0; a.diasCara = null; a.pctDorada = null; }
   for (const r of ub) {
     if (!r.q) continue;
     for (const [i, q] of r.qi) {
       const a = art[i], it = E.items[i];
-      if (r.pick && r.enPlano) { const c = capacidadEn(E, r, it, q, f); a.caras.push({ u: r.u, q, cap: c.cap, est: c.est }); a.capPick += c.cap; if (c.est) a.capEst = true; }
+      if (W && r.pick) { if (!(r.reab && r.reab.has(i))) { a.qFuera = (a.qFuera || 0) + q; if (q > (a.fueraQ || 0)) { a.fueraQ = q; a.fueraU = r.u; } } }   // existencia de picking fuera de su slotting amarrado
+      else if (r.pick && r.enPlano) { const c = capacidadEn(E, r, it, q, f); a.caras.push({ u: r.u, q, cap: c.cap, est: c.est }); a.capPick += c.cap; if (c.est) a.capEst = true; }
       else if (r.pick) a.qTransito = (a.qTransito || 0) + q;   // PTL, carros de cluster y tránsito: stock de picking sin cara fija ni medidas
       else if (r.zona === 'Reserva' && q > a.resQ) { a.resQ = q; a.resU = r.u; }
     }
@@ -236,7 +243,7 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   // ---- grupos área × zona (solo zonas de picking)
   const G = new Map(), g = (u) => { const k = area[u] + '|' + ub[u].zona; let x = G.get(k); if (!x) { x = grupoVacio(area[u], ub[u].zona); G.set(k, x); } return x; };
   const noUsar = new Set(['Bloqueado', 'Error de inventario']), EM = E.meta.estados_maestro || [];
-  const libre = (u) => ub[u].q === 0 && E.ubic.m[u] && !noUsar.has(EM[E.ubic.em[u]]) && med[u] > 0 && ub[u].volCm3 > 0;
+  const libre = (u) => ub[u].q === 0 && !(ub[u].reab && ub[u].reab.size) && E.ubic.m[u] && !noUsar.has(EM[E.ubic.em[u]]) && med[u] > 0 && ub[u].volCm3 > 0;
   const vac = new Map(), oroCS = new Map(), push = (M, k, u) => { let l = M.get(k); if (!l) M.set(k, l = []); l.push(u); };
   for (const r of ub) {
     if (!r.pick) continue; const u = r.u, x = g(u), m = med[u]; x.def++; x.med[m]++;
@@ -309,10 +316,11 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   }
   // 4) A / B solo en reserva → crear posición de picking (oro para A, plata o mejor para B) en el área donde está su reserva
   for (const a of [...AB, ...art.filter(x => x.nuevo && x.abc === 'C')]) {   // los nuevos que la regla ubica como C van a bronce
-    if (a.qPick > 0 || !(a.resQ > 0) || a.resU == null) continue; const it = E.items[a.idx], ar = area[a.resU], need = Math.max(1, Math.ceil((a.media || 0) * minD));
+    const W = S.reabItem && S.reabItem.size, src = a.resU ?? (W ? a.fueraU : null), qSrc = a.resU != null ? a.resQ : (a.fueraQ || 0);
+    if ((W ? a.caras.length : a.qPick > 0) || !(qSrc > 0) || src == null) continue; const it = E.items[a.idx], ar = area[src], need = Math.max(1, Math.ceil((a.media || 0) * minD));
     const dest = buscar(vac.get(ar), it, a.abc === 'C' ? { maxMed: 3, minMed: 3, minCap: need, fam: 'P' } : { maxMed: a.abc === 'A' ? 1 : 2, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam: 'P' }) ?? buscar(vac.get(ar), it, { maxMed: 3, minCap: 1, fam: 'P' });
-    const cD = dest != null ? (capEn(dest, it) ?? a.resQ) : null, q = dest != null ? Math.min(a.resQ, cD) : null;
-    nueva('ASIGNAR', a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45, a, { de: a.resU, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
+    const cD = dest != null ? (capEn(dest, it) ?? qSrc) : null, q = dest != null ? Math.min(qSrc, cD) : null;
+    nueva('ASIGNAR', a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45, a, { de: src, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
       nota: (a.nuevo ? `Artículo nuevo: se ubica como ${a.abc} según la regla de nuevos. ` : '') + (dest == null ? 'No hay ubicación de picking vacía en el área ' + ar + '.' : '') });
   }
   // 4b) C que se venden y solo están en reserva: posición de picking si queda espacio (bronce primero), de más a menos vendidos
@@ -526,7 +534,7 @@ export function ubicacionIdeal(E, S, Q, Pin = {}) {
         f.wms = { u: w.u, n: wl.length, max: w.max, min: w.min, med: m, pick: !!S.ub[w.u].pick,
           bien: ideal === 0 ? null : ideal <= 2 ? m > 0 && m <= ideal : !wl.some(x => Q.med[x.u] === ORO),
           corto: w.max > 0 && a.media > 0 && wl.reduce((t, x) => t + (x.max || 0), 0) < a.media * P.diasCaraMin,
-          fuera: a.caras.some(c => !wl.some(x => x.u === c.u)) }; } }
+          fuera: (a.qFuera || 0) > 0 }; } }
   }
   // ABC dentro de cada área, por líneas de 90 d (mismos cortes del ABC general)
   const porArea = new Map(); for (const f of filas) if (f.l90 > 0) { let l = porArea.get(f.area); if (!l) porArea.set(f.area, l = []); l.push(f); }

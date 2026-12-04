@@ -31,7 +31,7 @@ En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una
 | Ubicaciones (visualización de ubicaciones del WMS) | No | Ubicación*, Área, Alto / Largo / Ancho (cm), Zona de recogida (picking / reserva), Estado, Fecha de conteo |
 | Artículos / contable | No | Artículo*, Costo, Valor, Saldos, Sublínea, Marca, Peso, Volumen, Lead time, Lote mínimo, Órdenes abiertas |
 | Historial diario de existencias | No, una foto por día | Artículo*, Cantidad*, Disponible. Por ejemplo, el contable del ERP de cada día. La fecha sale del nombre del archivo y los días ya leídos se guardan resumidos. |
-| Slotting del WMS (operaciones de reabastecimiento) | No | Artículo*, Ubicación*, Máximo y Mínimo de unidades, Zona de movimiento. Es el slotting amarrado hoy: la pestaña Slotting lo compara con el ideal y usa el máximo como capacidad de la ubicación |
+| Slotting del WMS (operaciones de reabastecimiento) | Sí | Artículo*, Ubicación*, Máximo y Mínimo de unidades, Zona de movimiento. Es el slotting amarrado hoy: la pestaña Slotting lo compara con el ideal y usa el máximo como capacidad de la ubicación |
 | Ventas y traslados (salidas) | No | Fecha*, Artículo*, Cantidad* |
 
 - **Archivos sin fila de encabezado:** ponga 0 en "Fila del encabezado" y elija las columnas por número. Si hay filas de título antes del encabezado, indique en qué fila está.

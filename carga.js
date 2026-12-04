@@ -9,7 +9,7 @@ const FUENTES = [
   { k: 'maestro', t: 'Ubicaciones (visualización de ubicaciones del WMS)', req: false, ayuda: 'Todas las ubicaciones, también las vacías: área, medidas (cm), zona de picking o reserva, estado y fecha de conteo. Mejora el gemelo 3D y el slotting. Si su exportación no trae fila de encabezados, ponga 0 en "Fila del encabezado" y elija las columnas por número.' },
   { k: 'articulos', t: 'Artículos / contable', req: false, ayuda: 'Costo, valor, saldos, sublínea, peso y volumen por artículo. Habilita valores en dinero y la capacidad de las posiciones en el slotting.' },
   { k: 'historial', t: 'Historial diario de existencias (DDMRP)', req: false, ayuda: 'Una foto por día de la existencia por artículo, sin ubicaciones: por ejemplo el contable del ERP de cada día. Escoja la carpeta: la fecha sale del nombre de cada archivo (02-12-2026, 2026-12-02…) y se puede corregir. Los días ya leídos se guardan resumidos, así cada actualización solo lee el archivo nuevo.' },
-  { k: 'reabasto', t: 'Slotting del WMS (operaciones de reabastecimiento)', req: false, ayuda: 'El slotting que tiene amarrado hoy el WMS: artículo, ubicación fija de picking y máximo / mínimo en unidades. Con él, la pestaña Slotting compara el ideal contra lo que está configurado hoy y usa el máximo como capacidad real de la ubicación.' },
+  { k: 'reabasto', t: 'Slotting del WMS (operaciones de reabastecimiento)', req: true, ayuda: 'El slotting que tiene amarrado hoy el WMS: artículo, ubicación fija de picking y máximo / mínimo en unidades. Con él, la pestaña Slotting compara el ideal contra lo que está configurado hoy y usa el máximo como capacidad real de la ubicación.' },
   { k: 'salidas', t: 'Ventas y traslados (salidas)', req: false, ayuda: 'Fecha, artículo y cantidad de lo que sale. Puede ser una carpeta con un archivo por mes. Si traen otras bodegas o motivos, use los filtros. Los CSV de varios GB se leen por partes.' },
 ];
 const NOMBRES = { max_u: 'Máximo de unidades', min_u: 'Mínimo de unidades', zona_mov: 'Zona de movimiento', sku: 'Artículo', desc: 'Descripción', ubic: 'Ubicación', area: 'Área', qty: 'Cantidad', estado: 'Estado del inventario', lpn: 'LPN / estiba', recogido: 'Recogido (sí/no)',
@@ -90,7 +90,7 @@ export function instalarCarga() {
   const resumen = () => FUENTES.map(f => { const l = st.archivos[f.k] || [], mal = l.filter(a => faltan(f.k, a).length);
     return `<tr><td>${esc(f.t)}</td><td>${l.length ? `${l.length} archivo(s) · ${(l.reduce((t, a) => t + a.file.size, 0) / 1e6).toFixed(1)} MB` : (f.req ? '<b style="color:#c92a2a">Falta</b>' : 'Sin conectar')}</td>
       <td>${mal.length ? `<b style="color:#c92a2a">${mal.length} sin campos obligatorios</b>` : l.length ? '<span style="color:#2b8a3e">Listo</span>' : '—'}</td></tr>`; }).join('');
-  const listo = () => (st.archivos.inventario || []).length && FUENTES.every(f => (st.archivos[f.k] || []).every(a => !faltan(f.k, a).length));
+  const listo = () => FUENTES.every(f => !f.req || (st.archivos[f.k] || []).length) && FUENTES.every(f => (st.archivos[f.k] || []).every(a => !faltan(f.k, a).length));
 
   const pintar = () => {
     const p = st.paso, f = FUENTES[p - 1], ultimo = p === PASOS.length - 1;
