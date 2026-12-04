@@ -168,8 +168,11 @@
       <label>Interpretación de la altura<select id="dModo"><option value="porNivel">1,5 m por nivel</option><option value="total">1,5 m toda la estantería</option></select></label>
       <label>Ancho de los módulos<select id="dFuente"><option value="regla">Regla de frentes (2 y 3 posiciones)</option><option value="maestro">Anchuras del maestro de ubicaciones</option></select></label>
     </div>
+    <h3>Medidas por área</h3>
+    <p class="nota-mini">Si un área tiene racks distintos, escriba sus medidas en metros; lo que deje vacío toma la medida general de arriba. Pasillo = espacio libre entre racks; fondo = profundidad del rack; frente = largo de la viga (ancho del módulo) según cuántas posiciones tiene por nivel; altura = alto de cada nivel (o de toda la estantería, según la interpretación de arriba).</p>
+    <div style="overflow:auto"><table class="tabla compacta" id="dMedArea"></table></div>
     </div>
-    <div class="paso-g" data-t="Ubicar las áreas" data-guia="Ponga cada área donde está en el plano: X y Z son metros desde una esquina de la bodega hasta el inicio del módulo 01 del área, y Giro la orienta. Pulse “Guardar y aplicar” para verla y vuelva aquí a corregir; también puede arrastrar el mapa para comparar con el plano.">
+    <div class="paso-g" data-t="Ubicar las áreas" data-guia="Ponga cada área donde está en el plano: X y Z son metros desde el origen 0, 0, 0 que se ve en el 3D (flecha roja = X, azul = Z, verde = Y, la altura) hasta el inicio del módulo 01 del área, y Giro la orienta. Pulse “Guardar y aplicar” para verla y vuelva aquí a corregir; también puede arrastrar el mapa para comparar con el plano.">
     <h3>Origen, orientación y escala por área</h3>
     <p class="nota-mini"><b>Espejo:</b> “Espejo módulos” invierte el sentido longitudinal (el módulo 01 pasa al otro extremo); “Espejo racks” pasa la pared y el rack 00 al lado opuesto. El espejo gira sobre el origen del área (inicio del módulo 01, pared del rack 00), así las áreas que comparten ejes (30, 35, 36) siguen alineadas; después ajuste X o Z si el área queda desplazada.</p>
     <table class="tabla compacta" id="dAreas"></table>

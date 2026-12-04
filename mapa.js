@@ -207,7 +207,7 @@ export function crearMapa(E, U) {
       $('#mTour').onclick = () => { if (st.tour) return parar(); if (st.caminata?.activo || !st.modelo) return;
         const c = controls.target.clone(), v = camera.position.clone().sub(c), R0 = Math.max(25, Math.hypot(v.x, v.z)), h0 = Math.max(12, v.y); let a = Math.atan2(v.x, v.z), t0 = 0; st.tour = 1; $('#mTour').classList.add('activo');
         const paso = (t) => { if (!st.tour) return; const dt = Math.min(0.05, (t - (t0 || t)) / 1000); t0 = t; a += dt * 0.12; const k = 0.75 + 0.25 * Math.cos(a * 1.7);
-          camera.position.set(c.x + Math.sin(a) * R0 * k, h0 * (0.7 + 0.3 * Math.cos(a * 1.3)), c.z + Math.cos(a) * R0 * k); camera.lookAt(c); if (st.presenta) luzSombra(c.x, c.z); renderer.render(scene, camera); requestAnimationFrame(paso); };
+          camera.position.set(c.x + Math.sin(a) * R0 * k, h0 * (0.7 + 0.3 * Math.cos(a * 1.3)), c.z + Math.cos(a) * R0 * k); camera.lookAt(c); if (st.presenta) luzSombra(c.x, c.z); renderer.render(scene, camera); gizmo(); requestAnimationFrame(paso); };
         requestAnimationFrame(paso); };
       renderer.domElement.addEventListener('pointerdown', () => { if (st.tour) parar(); }); }
     $('#mPresenta').onchange = e => presentar(e.target.checked);
@@ -239,7 +239,15 @@ export function crearMapa(E, U) {
     const w = cont.clientWidth, h = cont.clientHeight; if (!w || !h || !renderer) return;
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); render();
   }
-  function render() { if (pedir || !renderer) return; pedir = true; requestAnimationFrame(() => { pedir = false; if (st.presenta) luzSombra(controls.target.x, controls.target.z); renderer.render(scene, camera); }); }
+  function render() { if (pedir || !renderer) return; pedir = true; requestAnimationFrame(() => { pedir = false; if (st.presenta) luzSombra(controls.target.x, controls.target.z); renderer.render(scene, camera); gizmo(); }); }
+  // Indicador de ejes en la esquina: hacia dónde apuntan X (rojo), Y (verde, altura) y Z (azul) con la cámara actual
+  function gizmo() {
+    let el = cont.querySelector('.gizmo-ejes');
+    if (!el) { el = document.createElement('div'); el.className = 'gizmo-ejes'; el.title = 'Ejes del gemelo: X (rojo), Y altura (verde), Z (azul). Las X y Z de “Ubicar las áreas” se miden desde el origen 0, 0, 0.';
+      el.style.cssText = 'position:absolute;right:10px;bottom:10px;width:92px;height:92px;pointer-events:auto;background:rgba(255,255,255,.75);border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.25);z-index:5'; cont.appendChild(el); }
+    const qi = camera.quaternion.clone().invert(), ejes = [[[1, 0, 0], '#e03131', 'X'], [[0, 1, 0], '#2f9e44', 'Y'], [[0, 0, 1], '#1c7ed6', 'Z']].map(([d, c, t]) => { const v = new THREE.Vector3(...d).applyQuaternion(qi); return { x: 46 + v.x * 30, y: 46 - v.y * 30, z: v.z, c, t }; }).sort((a, b) => a.z - b.z);
+    el.innerHTML = `<svg viewBox="0 0 92 92" width="92" height="92">${ejes.map(e => `<line x1="46" y1="46" x2="${e.x.toFixed(1)}" y2="${e.y.toFixed(1)}" stroke="${e.c}" stroke-width="4" stroke-linecap="round"/><circle cx="${e.x.toFixed(1)}" cy="${e.y.toFixed(1)}" r="8" fill="${e.c}"/><text x="${e.x.toFixed(1)}" y="${(e.y + 3.5).toFixed(1)}" font-size="10" font-weight="700" text-anchor="middle" fill="#fff">${e.t}</text>`).join('')}</svg>`;
+  }
   // modo presentación: sombras reales con una luz que sigue el punto que se mira (cuesta rendimiento; por eso es opcional)
   function luzSombra(x, z, cerca) { const d = st.luzD; d.target.position.set(x, 0, z); if (cerca) d.position.set(x - 14, 110, z - 20); else d.position.set(x - 75, 95, z - 50);   /* caminando la luz cae casi vertical: inclinada, los racks dejan todo el pasillo en sombra */ d.target.updateMatrixWorld();
     if (st.edificio) st.edificio.traverse(o => { o.userData.sm = 1; o.receiveShadow = !!o.isMesh && !o.material.isMeshBasicMaterial; });   // muros y cubierta no proyectan: taparían toda la luz
@@ -394,7 +402,22 @@ export function crearMapa(E, U) {
       { const nx = Math.max(1, Math.round(sz.x / 10)), nz = Math.max(1, Math.round(sz.z / 12)), lam = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.07, 0.3), new THREE.MeshBasicMaterial({ color: '#fffbe6', fog: false }), nx * nz), ML = new THREE.Matrix4();   // lámparas colgadas de la cubierta
         for (let i = 0, k = 0; i < nx; i++) for (let j = 0; j < nz; j++) { ML.makeTranslation(c.x - sz.x / 2 + (i + 0.5) * sz.x / nx, H - 1.1, c.z - sz.z / 2 + (j + 0.5) * sz.z / nz); lam.setMatrixAt(k++, ML); } ed.add(lam); }
       st.edificio = ed; scene.add(ed); }
-    dibujarDestellos(); llenarFiltros(); pintar();
+    dibujarDestellos(); dibujarEjes(); llenarFiltros(); pintar();
+  }
+  // Ejes X, Y, Z en el origen de coordenadas (las X y Z de "Ubicar las áreas" se miden desde aquí): X rojo, Y (altura) verde, Z azul
+  function dibujarEjes() {
+    if (st.gEjes) { scene.remove(st.gEjes); liberar(st.gEjes); }
+    const bb = cajaMundo([...st.modelo.areas.values()].map(a => ({ area: a.area, b: a.bbox }))), L = Math.max(8, Math.round(Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.12)), g = new THREE.Group();
+    for (const [dir, color, txt] of [[[1, 0, 0], '#e03131', 'X'], [[0, 1, 0], '#2f9e44', 'Y (altura)'], [[0, 0, 1], '#1c7ed6', 'Z']]) {
+      const v = new THREE.Vector3(...dir), mat = new THREE.MeshBasicMaterial({ color }), rad = Math.max(0.12, L * 0.012), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v);
+      const eje = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, L * 0.88, 12), mat); eje.quaternion.copy(q); eje.position.copy(v.clone().multiplyScalar(L * 0.44)); g.add(eje);   // flecha gruesa: se ve entre los racks
+      const punta = new THREE.Mesh(new THREE.ConeGeometry(rad * 3, L * 0.12, 16), mat); punta.quaternion.copy(q); punta.position.copy(v.clone().multiplyScalar(L * 0.94)); g.add(punta);
+      const t = etiqueta(txt, Math.max(1.2, L * 0.09), '#ffffff', color); t.position.copy(v.clone().multiplyScalar(L * 1.12)).add(new THREE.Vector3(0, 0.6, 0)); g.add(t);
+    }
+    const t0 = etiqueta('0, 0, 0', Math.max(1, L * 0.07), '#ffffff', '#495057'); t0.position.set(-L * 0.08, 0.3, -L * 0.08); g.add(t0);
+    g.add(new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.3, L * 0.03), 16, 12), new THREE.MeshBasicMaterial({ color: '#495057' })));   // el origen
+    g.traverse(o => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; } o.renderOrder = 999; });   // siempre visibles, aunque queden detrás de los racks
+    st.gEjes = g; scene.add(g);
   }
   // Destellos y empaque: un poste morado con su nombre en el punto de salida (marcado en el mapa o entre sus áreas)
   function dibujarDestellos() {
@@ -1144,7 +1167,9 @@ export function crearMapa(E, U) {
       const mu = st.muelles; $('#dMuelleArea').value = mu ? mu.area : ''; $('#dMuelleN').value = mu ? mu.puertas.length : '';
       $('#dDestellos').value = destellosTexto(st.layout.destellos); st.puntosPend = {}; st.flujoPend = {}; pintarSalidas(); $('#dDestellos').oninput = pintarSalidas;
       probarFormato();
-      for (const [id, k] of Object.entries(campos)) $('#' + id).value = st.layout[k]; $('#dModo').value = st.layout.alturaModo; $('#dFuente').value = st.layout.anchoFuente;
+      for (const [id, k] of Object.entries(campos)) $('#' + id).value = st.layout[k];
+      { const MA = st.layout.medidasArea || {}, cols = [['pasillo', 'Pasillo'], ['fondo', 'Fondo'], ['ancho2', 'Frente 2 pos.'], ['ancho3', 'Frente 3 pos.'], ['anchoOtro', 'Frente otros'], ['altura', 'Altura']];
+        $('#dMedArea').innerHTML = `<thead><tr><th>Área</th>${cols.map(([, t]) => `<th>${t} (m)</th>`).join('')}</tr></thead><tbody>${[...st.modelo.areas.keys()].sort((a, b) => String(a).localeCompare(String(b))).map(a => `<tr data-a="${esc(a)}"><td><b>${esc(a)}</b></td>${cols.map(([k]) => `<td><input type="number" step="0.05" min="0" data-k="${k}" value="${(MA[a] || {})[k] || ''}" placeholder="${st.layout[k]}" style="width:78px"></td>`).join('')}</tr>`).join('')}</tbody>`; } $('#dModo').value = st.layout.alturaModo; $('#dFuente').value = st.layout.anchoFuente;
       $('#dAreas').innerHTML = '<thead><tr><th>Área</th><th>X (m)</th><th>Y (m)</th><th>Z (m)</th><th>Giro (°)</th><th>Escala</th><th title="Invierte el sentido de los módulos (01 queda al otro extremo)">Espejo módulos</th><th title="Pasa la pared y el rack 00 al otro lado">Espejo racks</th><th>Estado</th></tr></thead><tbody>' +
         [...st.modelo.areas.keys()].sort().map(a => { const o = st.modelo.origenes[a]; return `<tr data-a="${a}"><td><b>${a}</b></td>${['x', 'y', 'z', 'rot', 'esc'].map(k => `<td><input type="number" step="${k === 'esc' ? 0.05 : 0.5}" data-k="${k}" value="${Math.round(o[k] * 100) / 100}"></td>`).join('')}${['ex', 'ez'].map(k => `<td style="text-align:center"><input type="checkbox" data-k="${k}" ${o[k] ? 'checked' : ''} style="width:auto"></td>`).join('')}<td>${o.fuente === 'plano' ? 'Según plano Excel (aprox.)' : o.esquematico ? 'Esquemático' : 'Definido por el usuario'}</td></tr>`; }).join('') + '</tbody>';
       pintarGrupos(); pintarReglas();
@@ -1199,6 +1224,8 @@ export function crearMapa(E, U) {
       if (JSON.stringify([r ? r.f.mascara : formatoActual().mascara, st.layout.modulas !== false, st.layout.usarPlano]) !== antes) {
         await guardarLayout(); location.reload(); return; }   // otro formato cambia qué ubicaciones existen: se recarga todo el mapa
       for (const [id, k] of Object.entries(campos)) { const v = +$('#' + id).value; if (v > 0) st.layout[k] = v; }
+      { const MA = {}; $('#dMedArea').querySelectorAll('tr[data-a]').forEach(tr => { const o = {}; tr.querySelectorAll('input').forEach(i => { if (+i.value > 0) o[i.dataset.k] = +i.value; }); if (Object.keys(o).length) MA[tr.dataset.a] = o; });
+        if (Object.keys(MA).length) st.layout.medidasArea = MA; else delete st.layout.medidasArea; }
       st.layout.alturaModo = $('#dModo').value; st.layout.anchoFuente = $('#dFuente').value; leerGrupos(); leerReglas();
       $('#dAreas').querySelectorAll('tbody tr').forEach(tr => { const a = tr.dataset.a, o = st.modelo.origenes[a], n = {}; let cambio = false;
         tr.querySelectorAll('input').forEach(i => { if (i.type === 'checkbox') { n[i.dataset.k] = i.checked; if (i.checked !== !!o[i.dataset.k]) cambio = true; return; }

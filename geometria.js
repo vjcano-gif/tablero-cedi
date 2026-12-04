@@ -13,6 +13,7 @@ export const LAYOUT_DEFECTO = {
   anchoFuente: 'regla',   // 'regla' (anchos confirmados) | 'maestro' (suma de anchuras del maestro WMS)
   areas: {},           // { '30': {x,y,z,rot,esc} }  origen local, orientación (grados) y escala
   modulos: {},         // { '30-05-12': {w, altoNivel, npos, tipo} }  correcciones por módulo
+  medidasArea: {},     // medidas por área: { 'C': { fondo, pasillo, ancho2, ancho3, anchoOtro, altura } } (vacío = las generales)
   reglas: [],          // remodulación por rango: [{area, racks, mods, w, fondo, altoNivel, npos, niveles, modulos, pasillo}] (vacío = sin cambio)
 };
 
@@ -112,6 +113,14 @@ export function rackZ(rack, layout = LAYOUT_DEFECTO) {
 
 export const claveModulo = (area, rack, mod) => `${area}-${String(rack).padStart(2, '0')}-${String(mod).padStart(2, '0')}`;
 
+const MEDIDAS_AREA = ['fondo', 'pasillo', 'ancho2', 'ancho3', 'anchoOtro', 'altura'];
+/** Medidas de un área: las generales del layout con las que el usuario fijó para esa área (layout.medidasArea[área]). */
+export function medidasDe(layout, area) {
+  const o = { ...layout }, m = (layout.medidasArea || {})[area] || {};
+  for (const k of MEDIDAS_AREA) if (+m[k] > 0) o[k] = +m[k];
+  return o;
+}
+
 function anchoRegla(npos, layout) {
   if (npos === 2) return layout.ancho2;
   if (npos === 3) return layout.ancho3;
@@ -153,6 +162,7 @@ export function construirModelo(ubics, layoutIn = {}) {
     const rk = a.racks.get(p.rack); rk.maxNivel = Math.max(rk.maxNivel, p.nivel);
   }
   for (const a of areas.values()) {
+    const LA = medidasDe(layout, a.area);   // medidas propias del área (lo vacío toma la medida general)
     let maxMod = 0;
     const reglasA = layout.reglas.filter(r => String(r.area) === a.area);
     const delRack = (rack) => Object.assign({}, ...reglasA.filter(r => !r.racks || rangoRacks(r.racks).has(rack)).map(soloValores));
@@ -160,7 +170,7 @@ export function construirModelo(ubics, layoutIn = {}) {
     // módulos propuestos: si una regla fija el número de módulos, se agregan los que faltan (solo estructura, sin ubicaciones)
     for (const rk of [...a.racks.values()]) {
       const R = delRack(rk.rack); rk.nivProp = R.niveles > 0 ? Math.round(R.niveles) : null; rk.modProp = R.modulos > 0 ? Math.round(R.modulos) : null;
-      rk.fondo = R.fondo > 0 ? +R.fondo : layout.fondo;
+      rk.fondo = R.fondo > 0 ? +R.fondo : LA.fondo;
       if (!rk.modProp) continue;
       const tipico = rk.modulos[0];
       for (let n = 1; n <= rk.modProp; n++) { const k = claveModulo(a.area, rk.rack, n); if (a.modulos.has(k)) continue;
@@ -182,7 +192,7 @@ export function construirModelo(ubics, layoutIn = {}) {
       m.ranuras = m.regular ? Math.max(m.npos, m.maxPos) : null;
       m.tipo = ov.tipo || (m.regular ? 'estanteria' : 'pequenas');
       m.wMaestro = wOk && wM > 0 ? Math.min(6, Math.max(0.3, wM)) : null;
-      m.wRegla = anchoRegla(m.regular ? Math.max(m.npos, m.maxPos) : m.npos, layout);
+      m.wRegla = anchoRegla(m.regular ? Math.max(m.npos, m.maxPos) : m.npos, LA);
       m.w = ov.w > 0 ? ov.w : (layout.anchoFuente === 'maestro' && m.wMaestro ? m.wMaestro : m.wRegla);
       m.provisional = !(ov.w > 0) && !(m.regular && (m.ranuras === 2 || m.ranuras === 3) && layout.anchoFuente === 'regla');
       m.corregido = !!(ov.w > 0 || ov.npos > 0 || ov.tipo || ov.altoNivel > 0);
@@ -204,7 +214,7 @@ export function construirModelo(ubics, layoutIn = {}) {
         else {   // sin niveles reales: se apilan (con regla de posiciones por fila, o hasta el alto de un nivel)
           const af = m.altoNivelOv || alto, n = Math.max(m.maxPos, m.npos);
           const arrume = ({ ...FILAS_CANASTA, ...(layout.filasCanasta || {}) })[Math.round(af * 100)];   // gavetas de alto por arrume según su altura (cm)
-          const cols = m.pfila || Math.max(1, Math.ceil(n / (arrume || Math.max(1, Math.floor(layout.altura / af)))));
+          const cols = m.pfila || Math.max(1, Math.ceil(n / (arrume || Math.max(1, Math.floor(LA.altura / af)))));
           m.pfila = cols; m.filas = Math.ceil(n / cols); m.altoFila = af; m.w = cols * e.frente / 100;
         }
       }
@@ -231,7 +241,7 @@ export function construirModelo(ubics, layoutIn = {}) {
     const propio = (rk) => rk.modulos.every(m => m.contigua || m.virtual) && rk.modulos.some(m => m.contigua);   // rack solo de canastas contiguas
     const conGrid = [...a.racks.values()].filter(rk => !propio(rk));
     for (const m of a.modulos.values()) if (!conGrid.length || conGrid.includes(a.racks.get(m.rack))) a.gridW[m.mod] = Math.max(a.gridW[m.mod], m.w);
-    for (let i = 0; i <= maxMod; i++) if (!(a.gridW[i] > 0)) a.gridW[i] = layout.ancho2; // hueco sin ningún rack: se conserva el espacio
+    for (let i = 0; i <= maxMod; i++) if (!(a.gridW[i] > 0)) a.gridW[i] = LA.ancho2; // hueco sin ningún rack: se conserva el espacio
     a.xStart = new Array(maxMod + 2).fill(0);
     a.xStart[1] = 0;                                   // el módulo 01 es el origen longitudinal
     for (let i = 2; i <= maxMod + 1; i++) a.xStart[i] = a.xStart[i - 1] + a.gridW[i - 1];
@@ -246,7 +256,7 @@ export function construirModelo(ubics, layoutIn = {}) {
     let zmin = Infinity, zmax = -Infinity, ymax = 0, xmin = 0;
     const maxRack = Math.max(...a.racks.keys()), zR = [];
     for (let r = 0; r <= maxRack; r++) {
-      const f = (n) => (a.racks.get(n) || {}).fondo || layout.fondo, pas = delRack(r).pasillo > 0 ? +delRack(r).pasillo : layout.pasillo;
+      const f = (n) => (a.racks.get(n) || {}).fondo || LA.fondo, pas = delRack(r).pasillo > 0 ? +delRack(r).pasillo : LA.pasillo;
       zR[r] = r === 0 ? 0 : r % 2 === 1 ? zR[r - 1] + f(r - 1) + pas : zR[r - 1] + f(r - 1);   // pasillo antes de cada impar; pares espalda con espalda
     }
     for (const rk of a.racks.values()) { rk.z = zR[rk.rack]; rk.dx = 0; rk.ex = false; }
@@ -260,7 +270,7 @@ export function construirModelo(ubics, layoutIn = {}) {
     for (const rk of a.racks.values()) {
       const elevada = +((layout.areas[a.area] || {}).y) > 0.5, hMax = Math.max(0, ...rk.modulos.flatMap(m => [...m.niveles.values()].map(nv => nv.hc || 0)));
       rk.altoNivel = elevada && hMax > 0 ? Math.max(0.3, hMax / 100 + 0.12)   // mezanine: alto real de la ubicación + 12 cm de holgura
-        : layout.alturaModo === 'total' ? layout.altura / Math.max(1, rk.maxNivel) : layout.altura;
+        : LA.alturaModo === 'total' ? LA.altura / Math.max(1, rk.maxNivel) : LA.altura;
       zmin = Math.min(zmin, rk.z); zmax = Math.max(zmax, rk.z + rk.fondo);
       const nMax = Math.max(1, rk.nivProp || 0, rk.maxNivel);   // alto real: cada módulo con su alto de nivel (bandejas, canastas, mezanine)
       ymax = Math.max(ymax, ...rk.modulos.map(m => m.pfila ? nMax * altoPila(m) : nMax * (m.hNivel || rk.altoNivel)));

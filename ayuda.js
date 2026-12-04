@@ -57,6 +57,8 @@ const G = {
   distribucion: ['Distribución… (orientación del mapa)', [
     ['Fondo, pasillo, frentes', 'Medidas físicas: fondo del rack, pasillo libre entre bloques, frente del módulo de 2 y de 3 posiciones, y frente de los demás.'],
     ['Altura', 'Altura indicada y si es por nivel o de toda la estantería.'],
+    ['Medidas por área', 'En el paso “Medidas de los racks”, una fila por área con pasillo, fondo, frente de 2 y de 3 posiciones (largo de la viga), frente de los demás módulos y altura, en metros. Lo vacío toma la medida general. Para un solo rack o unos módulos distintos, use los ajustes finos (remodulación por rangos).'],
+    ['Ejes X, Y, Z', 'El círculo de la esquina inferior derecha del 3D muestra hacia dónde apuntan los ejes con la cámara actual: X rojo, Y verde (altura), Z azul. En el mapa, las flechas de colores salen del origen 0, 0, 0, desde donde se miden las X y Z de “Ubicar las áreas”.'],
     ['Ancho de los módulos', 'Regla de frentes (2,4 / 2,6 m por defecto) o las anchuras del maestro de ubicaciones.'],
     ['X, Y, Z', 'Dónde se ubica el origen del área (inicio del módulo 01, pared del rack 00), en metros.'],
     ['Giro (°)', 'Rota el área completa sobre su origen.'],
