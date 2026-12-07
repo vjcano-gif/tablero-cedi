@@ -577,14 +577,18 @@ function tarjetaMedallas(T) {   // las tres medallas a la vez: quién las ocupa 
 function tarjetaResumen(I, C, c, Ah, Q) {
   const r = I.res, t = C.tot, pc = (a, b) => b ? N(100 * a / b, nf0) + ' %' : '—';
   const fila = (nom, h, d, nota = '') => `<tr><td>${nom}${nota ? `<br><span class="nota-mini">${nota}</span>` : ''}</td><td class="num"><b>${h}</b></td><td class="num"><b>${d}</b></td></tr>`;
-  const kpi = (color, tit, h, d, sub) => `<div class="kpi ${color}"><span class="t">${tit}</span><span class="v">${h} <span style="font-size:.6em;color:#868e96">→</span> ${d}</span><span class="s">${sub}</span></div>`;
+  // cada tarjeta: hoy y después de las tareas, rotulados; abajo, la frase que dice qué significa y por qué no llega a cero
+  const kpi = (color, tit, h, d, sub, bueno = 'baja') => `<div class="kpi ${color}"><span class="t">${tit}</span>
+    <span class="v" style="display:flex;gap:14px;align-items:flex-end"><span><span class="nota-mini" style="display:block">Hoy</span>${h}</span><span style="font-size:.6em;color:#868e96;padding-bottom:4px">→</span><span><span class="nota-mini" style="display:block">Con las tareas</span>${d}</span></span>
+    <span class="s">${sub}</span></div>`;
+  const resto = (n, porque) => n ? ` Quedan ${N(n)}: ${porque}.` : '';
   return `<div class="tarjeta">
-    <div class="nota-mini">${r.wms ? '<b>Hoy</b> = el slotting amarrado en el WMS (operaciones de reabastecimiento).' : '<b>Hoy</b> = donde está la existencia de picking (falta el archivo de reabastecimiento).'} Después de la flecha: cómo queda si se ejecutan las tareas.</div>
+    <div class="nota-mini">${r.wms ? '<b>Hoy</b> = como está configurado el slotting en el WMS (operaciones de reabastecimiento).' : '<b>Hoy</b> = donde está la existencia de picking (falta el archivo de reabastecimiento).'} <b>Con las tareas</b> = como quedaría si se hacen todas las tareas del paso 2.</div>
     <div class="kpis">
-      ${kpi('verde', 'Artículos en la medalla que les toca', pc(r.bien[0], r.conRegla), pc(r.bien[1], r.conRegla), `${N(r.bien[0])} → ${N(r.bien[1])} de ${N(r.conRegla)} · A en oro, B en plata, C y sin venta fuera de oro`)}
-      ${kpi('rojo', 'Artículos A fuera de oro', N(r.aFuera[0]), N(r.aFuera[1]), 'los que más se piden, lejos del destello o a mala altura')}
-      ${kpi('ambar', 'Con venta y sin posición de picking', N(r.sinPick[0]), N(r.sinPick[1]), 'cada pedido obliga a bajar de la reserva')}
-      ${kpi('violeta', 'Posiciones oro con C o sin venta', N(r.oroCS[0]), N(r.oroCS[1]), 'oro que debería estar con un A')}
+      ${kpi('verde', 'Artículos bien ubicados', pc(r.bien[0], r.conRegla), pc(r.bien[1], r.conRegla), `De ${N(r.conRegla)} artículos, hoy ${N(r.bien[0])} están en la medalla que les corresponde (A en oro, B en plata u oro, C y sin venta fuera de oro). Con las tareas serían ${N(r.bien[1])}. Más alto es mejor.`)}
+      ${kpi('rojo', 'Artículos A (los más pedidos) sin ubicación oro', N(r.aFuera[0]), N(r.aFuera[1]), `Hoy se recogen lejos del destello o a mala altura: cada pedido camina de más.${resto(r.aFuera[1], 'no hay oro libre para ellos en su área')}`)}
+      ${kpi('ambar', 'Artículos con venta sin posición de picking', N(r.sinPick[0]), N(r.sinPick[1]), `Hoy, para cada pedido de ellos hay que bajar de la reserva.${resto(r.sinPick[1], 'no hay posición de picking vacía para ellos')}`)}
+      ${kpi('violeta', 'Posiciones oro ocupadas por C o sin venta', N(r.oroCS[0]), N(r.oroCS[1]), `Hoy ocupan el mejor sitio artículos que casi no se piden; con las tareas se liberan para los A.`)}
     </div>
     ${r.wms && r.wms.ubSin.length ? `<div class="aviso" style="margin:10px 0;border:1px solid #f0c987;border-radius:6px;line-height:1.6">
       <b>${N(r.wms.ubSin.length)} de ${N(r.wms.ubPick)} posiciones de picking activas no tienen slotting en el WMS</b> (ningún artículo amarrado en el reabastecimiento).
