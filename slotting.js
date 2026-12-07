@@ -278,6 +278,10 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     if (it.vol_u > 0 && !(r.volCm3 > 0)) return false;   // artículo medido y ubicación sin medidas: no se sabe si cabe (como antes)
     const c = capEn(u, it); return c == null ? r.volCm3 >= (o.volMin || 0) : c >= o.minCap; };
   const buscar = (lista, it, o) => { if (lista) for (const u of lista) if (sirve(u, it, o)) return u; return null; };
+  // la que más le cabe (a igual capacidad, la primera = la más cercana): cuando ninguna aguanta el mínimo, al menos la más grande
+  const buscarMayor = (lista, it, o) => { let mejor = null, cm = -1; if (lista) for (const u of lista) if (sirve(u, it, o)) { const c = capEn(u, it) ?? -1; if (mejor == null || c > cm) { mejor = u; cm = c; } } return mejor; };
+  // la más pequeña que aguanta el mínimo: deja las grandes para los que las necesitan (sin medidas, la primera = la más cercana)
+  const buscarJusta = (lista, it, o) => { let mejor = null, cm = Infinity; if (lista) for (const u of lista) if (sirve(u, it, o)) { const c = capEn(u, it); if (c == null) return mejor ?? u; if (c < cm) { mejor = u; cm = c; } } return mejor; };
   // crear picking: primero en el área de la reserva; si ahí no hay (p. ej. la reserva está en un área de otro flujo), en las demás áreas con picking vacío
   const buscarEn = (ar, it, o) => { let u = buscar(vac.get(ar), it, o); if (u == null) for (const [k, l] of vac) if (k !== ar && (u = buscar(l, it, o)) != null) break; return u; };
   const nueva = (tipo, base, a, x) => { const it = E.items[a.idx], t = { tipo, prio: base + peso(it), i: a.idx, abc: a.abc, l90: it.l90 || 0, media: a.media, de: null, a: null, swap: false, q: null,
@@ -295,8 +299,11 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     const meds = a.caras.map(c => med[c.u]).filter(m => m > 0); if (!meds.length) continue; const mejor = Math.min(...meds); if (mejor === 1) continue;
     const cara = a.caras.reduce((p, c) => c.q > p.q ? c : p), ar = area[cara.u], fam = familia(ub[cara.u].zona), volMin = ub[cara.u].volCm3 || 0;
     const need = Math.max(cara.q, Math.ceil((a.media || 0) * minD) - (a.capPick - cara.cap));
-    let dest = buscar(vac.get(ar), it, { maxMed: 1, minCap: need, fam, volMin }) ?? buscar(vac.get(ar), it, { maxMed: 1, minCap: cara.q, fam, volMin }), swap = false, nota = '';
-    if (dest == null) { dest = buscar(oroCS.get(ar), it, { maxMed: 1, minCap: cara.q, fam, volMin }); swap = dest != null; }
+    // orden: oro vacía que aguanta el mínimo → intercambio con una oro de C que lo aguanta → la oro vacía más grande → cualquier intercambio
+    let dest = buscarJusta(vac.get(ar), it, { maxMed: 1, minCap: need, fam, volMin }), swap = false, nota = '';
+    if (dest == null) { dest = buscarJusta(oroCS.get(ar), it, { maxMed: 1, minCap: need, fam, volMin }); swap = dest != null; }
+    if (dest == null) dest = buscarMayor(vac.get(ar), it, { maxMed: 1, minCap: Math.max(1, cara.q), fam, volMin });
+    if (dest == null) { dest = buscarMayor(oroCS.get(ar), it, { maxMed: 1, minCap: Math.max(1, cara.q), fam, volMin }); swap = dest != null; }
     if (dest == null && mejor === 3) { dest = buscar(vac.get(ar), it, { maxMed: 2, minCap: cara.q, fam, volMin }); if (dest != null) nota = 'No hay oro disponible en el área: sube a plata.'; }
     if (dest == null) nota = 'No hay ubicación oro vacía ni para intercambiar en el área ' + ar + ' donde quepa: primero liberar una oro.';
     const cE = dest != null ? capEn(dest, it) : null, cD = dest != null ? (cE ?? cara.cap) : null;
