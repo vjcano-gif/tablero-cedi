@@ -247,8 +247,13 @@ function cabecera() {
   const m = E.meta;
   $('#hUn').textContent = `Bodega ${m.unidad_negocio}`;
   const c = (t, corte, rez, extra = '') => `<span class="corte ${corte ? (rez > 3 ? 'rezago' : '') : 'falta'}"><b>${t}</b> ${corte ? 'corte ' + fechaCorta(corte) + ` · rezago ${rez} d` : 'sin fuente válida'}${extra}</span>`;
+  // archivo cargado antes de guardar su fecha: se avisa en vez de decir que falta
+  const c2 = (t, info) => !info ? '' : info.fecha ? c(t, info.fecha, info.rezago_dias) : `<span class="corte"><b>${t}</b> cargado · procese de nuevo para ver su fecha</span>`;
+  const H = m.historial && m.historial.fotos ? { fecha: m.historial.hasta, rezago_dias: Math.round((Date.parse(m.hoy) - Date.parse(m.historial.hasta)) / 864e5) } : null;
+  const fechas = [m.wms.corte, m.ventas.corte, m.erp && m.erp.corte, m.maestro && m.maestro.fecha, m.reabasto && m.reabasto.fecha, H && H.fecha].filter(Boolean);
   $('#hCortes').innerHTML = c('WMS', m.wms.corte, m.wms.rezago_dias) + c('Ventas', m.ventas.corte, m.ventas.rezago_dias) + c('ERP', m.erp && m.erp.corte, m.erp && m.erp.rezago_dias)
-    + `<span class="corte">Cortes distintos: no es conciliación del mismo día</span>`;
+    + c2('Ubicaciones', m.maestro && m.maestro.disponible ? m.maestro : null) + c2('Reabastecimiento', m.reabasto) + c2('Historial', H)
+    + (new Set(fechas).size > 1 ? `<span class="corte">Cortes distintos: no es conciliación del mismo día</span>` : '');
   const av = [];
   const pv = m.pendientes.filter(p => p.fuente === 'Ventas'); if (pv.length) av.push(`${pv.length} archivo(s) de ventas históricos solo en la nube: no afectan las ventanas de 30/90 días, pero limitan la fecha de última venta.`);
   if (!m.ventas.completa90) av.push('La ventana de 90 días de ventas NO está completa: las medias de 90 días se muestran como incompletas.');
@@ -947,7 +952,8 @@ async function vFuentes() {
     <tr><td>ERP (cantidad y valor contable)</td><td>${m.erp ? esc(m.erp.archivo) : '—'}</td><td>${m.erp ? fechaCorta(m.erp.corte) : '—'}</td><td>${m.erp ? m.erp.rezago_dias + ' d' : '—'}</td><td>${m.erp ? esc(m.erp.evidencia_corte) : 'Sin contable legible'}</td></tr>
     <tr><td>Ventas (demanda)</td><td>${V.archivos.filter(a => a.dias_usados > 0).length} archivos</td><td>${fechaCorta(V.corte)}</td><td>${V.rezago_dias} d</td><td>Fecha más reciente con salidas</td></tr>
     ${filaTraslados(V.traslados, m.unidad_negocio)}
-    <tr><td>Maestro de ubicaciones</td><td>${esc(m.maestro.archivo || '—')}</td><td colspan="2">no es inventario</td><td>${esc(m.maestro.nota || '')}</td></tr></tbody></table>
+    <tr><td>Maestro de ubicaciones</td><td>${esc(m.maestro.archivo || '—')}</td><td>${m.maestro.fecha ? fechaCorta(m.maestro.fecha) : '—'}</td><td>${m.maestro.rezago_dias != null ? m.maestro.rezago_dias + ' d' : '—'}</td><td>${esc(m.maestro.nota || '')} Fecha: la del nombre del archivo o la de cuando se guardó.</td></tr>
+    ${m.reabasto ? `<tr><td>Slotting del WMS (reabastecimiento)</td><td>${esc(m.reabasto.archivo)}</td><td>${m.reabasto.fecha ? fechaCorta(m.reabasto.fecha) : '—'}</td><td>${m.reabasto.rezago_dias != null ? m.reabasto.rezago_dias + ' d' : '—'}</td><td>${N(m.reabasto.usadas)} de ${N(m.reabasto.filas)} filas usadas. Fecha: la del nombre del archivo o la de cuando se guardó.</td></tr>` : ''}</tbody></table>
     <div class="nota alerta">Los tres cortes son distintos: la comparación WMS–ERP <b>no</b> es una conciliación del mismo día.</div></div>
   <div class="tarjeta"><h2>Ventas: archivos, periodos y superposición</h2>
     <div class="pares">${fila('Cobertura continua hasta el corte', `${fechaCorta(V.bloque_continuo_desde)} – ${fechaCorta(V.corte)} (${V.dias_bloque_continuo} d)`)}${fila('Intervalos cubiertos', V.intervalos_cubiertos.map(i => fechaCorta(i[0]) + '–' + fechaCorta(i[1])).join(' · '))}

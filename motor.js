@@ -271,6 +271,7 @@ async function resumirFoto(lista, avance, msg) {
   return tot;
 }
 
+const fechaArchivos = (lista) => (lista || []).map(x => x.fecha).filter(Boolean).sort().at(-1) || null;   // la más reciente de los archivos de una fuente
 const nombres = (lista) => lista.length > 1 ? `${lista.length} archivos (${lista.map(x => x.file.name).join(', ')})` : lista[0].file.name;
 
 /** archivos: { inventario: [{file, conf}], maestro: [...], articulos: [...], salidas: [...], corte, corteArticulos }; cada fuente puede traer
@@ -429,7 +430,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
         capU: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e7 && (t === 'cada' || t.includes('unidad')) ? c : null; })(),   // capacidad en unidades (tipo Cada)
         asig: verdad(r.asignada), util: r.utilizable == null || r.utilizable === '' ? null : verdad(r.utilizable) });   // utilizable = activa en el WMS   // asignada a un artículo en el WMS (slotting amarrado)
       U.set(cod, u); }
-    maestroInfo = { disponible: true, archivo: nombres(mt), filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
+    maestroInfo = { disponible: true, archivo: nombres(mt), fecha: fechaArchivos(mt), rezago_dias: fechaArchivos(mt) ? diasEntre(hoy, fechaArchivos(mt)) : null, filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
   }
   const patron = new RegExp('^(?:' + String(cfg.patron || '.+').replace(/^\(\?i\)/, '') + ')$', 'i');   // el formato guardado trae la marca (?i) de Python
   const ub = [...U.values()].sort((a, b) => a.cod < b.cod ? -1 : a.cod > b.cod ? 1 : 0);
@@ -481,7 +482,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
     for (const r of filas) { const s = txt(r.sku), c = txt(r.ubic); if (!s || !c) continue; const i = idxItem.get(s), u = idxUb.get(c);
       if (i == null) { sinArt++; continue; } if (u == null) { sinUb++; continue; }
       reab.i.push(i); reab.u.push(u); reab.max.push(num(r.max_u) > 0 ? num(r.max_u) : null); reab.min.push(num(r.min_u) ?? null); reab.zm.push(txt(r.zona_mov) || null); }
-    reabInfo = { archivo: nombres(archivos.reabasto), filas: filas.length, usadas: reab.i.length, sin_articulo_en_inventario: sinArt, ubicacion_desconocida: sinUb };
+    reabInfo = { archivo: nombres(archivos.reabasto), fecha: fechaArchivos(archivos.reabasto), rezago_dias: fechaArchivos(archivos.reabasto) ? diasEntre(hoy, fechaArchivos(archivos.reabasto)) : null, filas: filas.length, usadas: reab.i.length, sin_articulo_en_inventario: sinArt, ubicacion_desconocida: sinUb };
   }
   const firma = `${hoy}-${Date.now().toString(36)}`;
   const meta = { generado: new Date().toLocaleString('es-CO'), firma, unidad_negocio: cfg.bodega || 'Mi bodega', hoy,
