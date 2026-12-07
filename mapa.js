@@ -137,12 +137,13 @@ export function crearMapa(E, U) {
   }
   // Destellos del texto con su punto (marcado o entre áreas) y la tabla de flujo por área
   function pintarSalidas() {
-    const ds = leerDestellos($('#dDestellos').value), previos = new Map((st.layout.destellos || []).map(z => [z.nombre, z.punto])), fl = st.layout.flujo || {};
+    const ds = leerDestellos($('#dDestellos').value), ren = renombres(ds), previos = new Map((st.layout.destellos || []).map(z => [ren[z.nombre] || z.nombre, z.punto]));
+    const fl = Object.fromEntries(Object.entries(st.layout.flujo || {}).map(([a, n]) => [a, ren[n] || n]));
     const punto = (n) => n in st.puntosPend ? st.puntosPend[n] : previos.get(n);
     $('#dPuntos').innerHTML = ds.length ? `<table class="tabla compacta"><thead><tr><th>Destello</th><th>Punto de salida</th><th></th></tr></thead><tbody>${ds.map(z => { const p = punto(z.nombre);
       return `<tr><td><b>${esc(z.nombre)}</b></td><td>${p ? `marcado en el mapa (x ${N(p[0], U.nf1)} · z ${N(p[1], U.nf1)})` : `entre las áreas ${esc(z.areas.join(', '))}`}</td>
         <td><button type="button" data-marcar="${esc(z.nombre)}">Marcar en el mapa</button>${p ? ` <button type="button" data-quitarp="${esc(z.nombre)}">Usar las áreas</button>` : ''}</td></tr>`; }).join('')}</tbody></table>` : '';
-    const opciones = (a) => { const v = (st.flujoPend && a in st.flujoPend) ? st.flujoPend[a] : fl[a] || 'auto';
+    const opciones = (a) => { const v = (st.flujoPend && a in st.flujoPend) ? (ren[st.flujoPend[a]] || st.flujoPend[a]) : fl[a] || 'auto';
       return [['auto', 'Automático'], ...ds.map(z => [z.nombre, 'Destello: ' + z.nombre]), ['muelles', 'Muelles' + (st.muelles ? ' (área ' + st.muelles.area + ')' : ' (sin definir)')]].map(([k, t]) => `<option value="${esc(k)}" ${v === k ? 'selected' : ''}>${esc(t)}</option>`).join(''); };
     const areas = [...st.modelo.areas.keys()].sort((a, b) => String(a).localeCompare(String(b)));
     $('#dFlujo').innerHTML = `<thead><tr><th>Área</th><th>Fluye hacia</th></tr></thead><tbody>${areas.map(a => `<tr><td>${esc(a)}</td><td><select data-area="${esc(a)}">${opciones(a)}</select></td></tr>`).join('')}</tbody>`;
@@ -155,6 +156,10 @@ export function crearMapa(E, U) {
   function terminarMarca() { st.marcando = null; $('#mSobre').textContent = ''; $('#dlgDistrib').showModal(); pintarSalidas(); }
   // Zonas de destelle: texto "Nombre: 36, 31: Llanta, Casco" ⇄ [{ nombre, areas, palabras }]
   const destellosTexto = (ds) => (ds || []).map(z => [z.nombre, (z.areas || []).join(', '), (z.palabras || []).join(', ')].join(': ').replace(/: $/, '')).join('\n');
+  // Cambiar solo el nombre de una línea (misma posición, mismas áreas) es renombrar: conserva su punto marcado y las áreas que fluyen hacia ella
+  const renombres = (ds) => { const v = st.layout.destellos || [], nuevos = new Set(ds.map(z => z.nombre)), r = {};
+    if (v.length === ds.length) v.forEach((z, i) => { if (z.nombre !== ds[i].nombre && !nuevos.has(z.nombre) && (z.areas || []).join() === ds[i].areas.join()) r[z.nombre] = ds[i].nombre; });
+    return r; };
   const leerDestellos = (t) => t.split('\n').map(l => l.split(':').map(x => x.trim())).filter(p => p[0] && p[1])
     .map(([nombre, areas, palabras]) => ({ nombre, areas: areas.split(',').map(x => x.trim().toUpperCase()).filter(Boolean), palabras: (palabras || '').split(',').map(x => x.trim()).filter(Boolean) }));
   async function cargarLayout() {
@@ -1243,7 +1248,7 @@ export function crearMapa(E, U) {
       if (!ma) st.layout.muelles = false;
       else if (!mu || mu.area !== ma || (mn > 0 && mn !== mu.puertas.length))
         st.layout.muelles = { ...(typeof st.layout.muelles === 'object' ? st.layout.muelles : st.layout.usarPlano ? {} : { primero: 1, invertir: false, camiones: [] }), area: ma, ...(mn > 0 ? { n: mn } : {}) };
-      const previos = new Map((st.layout.destellos || []).map(z => [z.nombre, z.punto])), ds = leerDestellos($('#dDestellos').value);
+      const ds = leerDestellos($('#dDestellos').value), ren = renombres(ds), previos = new Map((st.layout.destellos || []).map(z => [ren[z.nombre] || z.nombre, z.punto]));
       for (const z of ds) { const p = z.nombre in st.puntosPend ? st.puntosPend[z.nombre] : previos.get(z.nombre); if (p) z.punto = p; }   // punto marcado en el mapa (null = quitado)
       if (ds.length) st.layout.destellos = ds; else delete st.layout.destellos;
       const fl = {}; $('#dFlujo').querySelectorAll('select[data-area]').forEach(x => { if (x.value !== 'auto') fl[x.dataset.area] = x.value; });
