@@ -37,6 +37,11 @@ export const CAMPOS = {
     cap_tipo: ['codigo de capacidad de ubicacion', 'tipo de capacidad'],
     asignada: ['asignacion', 'permanentemente asignado', 'ubicacion asignada', 'asignada'],
     utilizable: ['ubicacion utilizable', 'utilizable', 'ubicacion activa', 'habilitada'],
+    recogible: ['recogible', 'pickeable'],   // desmarcada: no se puede recoger de ahí, no es picking
+    reab_ok: ['reabastecimiento', 'acepta reabastecimiento'],   // la ubicación admite reglas de reabastecimiento
+    cap_pend: ['capacidad pendiente'],   // > 0: hay un movimiento en camino hacia la ubicación
+    repl_pend: ['repl_pnd_flg', 'reabastecimiento pendiente'],
+    cnt_pend: ['cnt_pnd_flg', 'conteo pendiente', 'recuento en curso'],
   },
   articulos: {
     sku: ['articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
@@ -68,6 +73,7 @@ export const CAMPOS = {
     max_u: ['maximo de unidades', 'maximo', 'max', 'capacidad'],
     min_u: ['minimo de unidades', 'minimo', 'min', 'punto de reorden'],
     zona_mov: ['zona de movimiento', 'codigo de zona de movimiento'],
+    pct: ['porcentaje'],   // marcado: el máximo y el mínimo están en % de la capacidad, no en unidades
   },
   salidas: {
     fecha: ['f contable', 'fecha contable', 'fecha de envio', 'f/h envio', 'fecha', 'date'],
@@ -226,11 +232,11 @@ export const PALABRAS_RESERVA = ['almacen', 'reabasto', 'respaldo', 'reserva', '
  * "Picking Alturas" que baja un montacargas es reserva). */
 function zonaSlotting(zonaRec, area, cod, reserva = PALABRAS_RESERVA) {
   const z = norm(zonaRec), a = norm(area), c = String(cod || '');
+  if (z.includes('aver') || a.includes('aver')) return 'Averías';   // antes que "todo nivel": hay picking a todo nivel de averías
   if (z.includes('todo nivel')) return 'Picking a todo nivel';
   if (z.includes('modula') || a.includes('modula') || c.startsWith('MOD')) return 'Modula';
   if (reserva.some(p => p && z.includes(norm(p)))) return 'Reserva';
   if (z.includes('picking') || z.includes('cluster') || z.includes('ptl') || a.includes('ptl') || z.includes('pick')) return 'Picking';
-  if (z.includes('aver') || a.includes('aver')) return 'Averías';
   return 'Otra / sin zona';
 }
 const estiba = (ancho, largo, zona) => zona === 'Modula' ? 'Bandeja Modula' : ancho == null || largo == null ? 'Sin medidas en el maestro'
@@ -277,6 +283,7 @@ const nombres = (lista) => lista.length > 1 ? `${lista.length} archivos (${lista
 /** archivos: { inventario: [{file, conf}], maestro: [...], articulos: [...], salidas: [...], corte, corteArticulos }; cada fuente puede traer
  * varios archivos (una carpeta) que se unen. cfg: { bodega, estadosDisponibles, areasNoVendibles, patron } */
 export async function construir(archivos, cfg, avance = () => {}) {
+  const GEN = cfg.flujoResto || 'General';   // nombre del flujo que recoge todos los pedidos que no son de otro flujo
   const hoy = new Date().toISOString().slice(0, 10), rechazados = [], calidad = {};
   // ---------- inventario
   avance('Leyendo inventario…', 0);
@@ -357,17 +364,19 @@ export async function construir(archivos, cfg, avance = () => {}) {
       const clave = (v) => v instanceof Date ? (isNaN(v) ? '' : new Date(v.getTime() - v.getTimezoneOffset() * 6e4).toISOString().slice(0, 10)) : String(v ?? '').trim().split(/[ T]/)[0];   // en hora local
       // archivo de estado de pedidos: cada estado va a un grupo (enviado = demanda; pendiente = demanda calificada; cancelado = venta no atendida)
       const EST = s.conf.estados || {}, enLista = (l, e) => (l || []).some(x => norm(x) === e), usaEstados = s.conf.mapeo.estado != null && (EST.enviado || []).length > 0;
-      const FL = (cfg.flujos || []).filter(x => x.nombre && (x.prefijos || []).length), usaFlujo = FL.length > 0;   // sin columna de pedido, todo el archivo es General
-      const flujoDe = (ped) => { const t = String(ped ?? '').trim().toUpperCase(); const x = FL.find(z => z.prefijos.some(pf => pf && t.startsWith(String(pf).trim().toUpperCase()))); return x ? x.nombre : 'General'; };
-      const crudoF = new Map();   // por flujo (prefijo del pedido): misma suma, separada
+      const FL = (cfg.flujos || []).filter(x => x.nombre && (x.prefijos || []).length && x.nombre !== GEN), usaFlujo = FL.length > 0;   // sin columna de pedido, todo el archivo es General
+      const flujoDe = (ped) => { const t = String(ped ?? '').trim().toUpperCase(); const x = FL.find(z => z.prefijos.some(pf => pf && t.startsWith(String(pf).trim().toUpperCase()))); return x ? x.nombre : GEN; };
+      const crudoF = new Map(), vistosPed = new Set();   // por flujo (prefijo del pedido): misma suma, separada
       const grupo = (v) => { const e = norm(v); return enLista(EST.enviado, e) ? 'env' : enLista(EST.pendiente, e) ? 'pend' : enLista(EST.cancelado, e) ? 'canc' : null; };
       await leer(s.file, s.conf, p => avance(msg, p), (r) => { filas++; const g = usaEstados ? grupo(r.estado) : 'env'; if (!g) return;
         if (g !== 'env') { const sku = txt(r.sku), sol = num(r.solic) ?? num(r.qty) ?? 0, q = Math.max(0, sol - (r.solic != null ? num(r.qty) || 0 : 0)); if (!sku || !(q > 0)) return;
           const fd = clave(r.fecha_dem ?? r.fecha); if (fd) fechasOtras.add(fd); otras.push([g, sku, fd, q]); return; }   // lo que falta por enviar de la línea
         const sku = txt(r.sku), q = num(r.qty), f = clave(r.fecha); if (!f) return;
         lineasCrudo.set(f, (lineasCrudo.get(f) || 0) + 1); if (!sku || !(q > 0)) return;
-        const k = sku + '|' + f, o = crudo.get(k); if (o) { o.qty += q; o.lineas++; } else crudo.set(k, { sku, f, qty: q, lineas: 1 });
-        if (usaFlujo) { const fl = flujoDe(r.pedido), kf = k + '|' + fl, x = crudoF.get(kf); if (x) { x.qty += q; x.lineas++; } else crudoF.set(kf, { sku, f, fl, qty: q, lineas: 1 }); } }, info);
+        // una línea = pedido + artículo en el día: un pedido que trae el mismo artículo en varias filas (p. ej. una por unidad) suma unidades, no visitas
+        const ped = r.pedido == null ? '' : String(r.pedido).trim(), kp = ped && sku + '|' + f + '|' + ped, nueva = !kp || !vistosPed.has(kp) ? 1 : 0; if (kp) vistosPed.add(kp);
+        const k = sku + '|' + f, o = crudo.get(k); if (o) { o.qty += q; o.lineas += nueva; } else crudo.set(k, { sku, f, qty: q, lineas: 1 });
+        if (usaFlujo) { const fl = flujoDe(r.pedido), kf = k + '|' + fl, x = crudoF.get(kf); if (x) { x.qty += q; x.lineas += nueva; } else crudoF.set(kf, { sku, f, fl, qty: q, lineas: 1 }); } }, info);
       const todasF = [...new Set([...lineasCrudo.keys(), ...fechasOtras])], orden = ordenFechas(todasF), aFecha = new Map(todasF.map(f => [f, fecha(/^\d+(\.\d+)?$/.test(f) ? +f : f, orden)]));
       const ag = new Map(), lineasDia = new Map(); let malas = 0;
       for (const [f, n] of lineasCrudo) { const d = aFecha.get(f); if (d) lineasDia.set(d, (lineasDia.get(d) || 0) + n); else malas += n; }
@@ -428,13 +437,15 @@ export async function construir(archivos, cfg, avance = () => {}) {
       Object.assign(u, { area: txt(r.area) || u.area, estado_m: txt(r.estado_m), alto: cm(r.alto), largo: cm(r.largo), ancho: cm(r.ancho), acceso: txt(r.acceso), categoria: txt(r.categoria), zona_rec: txt(r.zona_rec), f_conteo: fecha(r.f_conteo, ord), en_maestro: 1,
         cap: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e9 && (!t || t.includes('volumen')) ? c : null; })(),   // capacidad volumétrica (cm³) del WMS
         capU: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e7 && (t === 'cada' || t.includes('unidad')) ? c : null; })(),   // capacidad en unidades (tipo Cada)
-        asig: verdad(r.asignada), util: r.utilizable == null || r.utilizable === '' ? null : verdad(r.utilizable) });   // utilizable = activa en el WMS   // asignada a un artículo en el WMS (slotting amarrado)
+        asig: verdad(r.asignada), util: r.utilizable == null || r.utilizable === '' ? null : verdad(r.utilizable),
+        recog: r.recogible == null || r.recogible === '' ? null : verdad(r.recogible), reabOk: r.reab_ok == null || r.reab_ok === '' ? null : verdad(r.reab_ok),
+        pend: num(r.cap_pend) > 0 || verdad(r.repl_pend), cntPend: verdad(r.cnt_pend) });   // utilizable = activa en el WMS   // asignada a un artículo en el WMS (slotting amarrado)
       U.set(cod, u); }
     maestroInfo = { disponible: true, archivo: nombres(mt), fecha: fechaArchivos(mt), rezago_dias: fechaArchivos(mt) ? diasEntre(hoy, fechaArchivos(mt)) : null, filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
   }
   const patron = new RegExp('^(?:' + String(cfg.patron || '.+').replace(/^\(\?i\)/, '') + ')$', 'i');   // el formato guardado trae la marca (?i) de Python
   const ub = [...U.values()].sort((a, b) => a.cod < b.cod ? -1 : a.cod > b.cod ? 1 : 0);
-  for (const u of ub) { u.zona = zonaSlotting(u.zona_rec, u.area, u.cod, cfg.palabrasReserva && cfg.palabrasReserva.length ? cfg.palabrasReserva : PALABRAS_RESERVA); u.estiba = estiba(u.ancho, u.largo, u.zona); u.valida = patron.test(u.cod); }
+  for (const u of ub) { u.zona = u.recog === false ? 'No recogible' : zonaSlotting(u.zona_rec, u.area, u.cod, cfg.palabrasReserva && cfg.palabrasReserva.length ? cfg.palabrasReserva : PALABRAS_RESERVA); u.estiba = estiba(u.ancho, u.largo, u.zona); u.valida = patron.test(u.cod); }
   const fc = ub.map(u => u.f_conteo).filter(Boolean), porAnio = {}; for (const f of fc) porAnio[f.slice(0, 4)] = (porAnio[f.slice(0, 4)] || 0) + 1;
   calidad.conteo = { con_fecha: fc.length, sin_fecha: ub.length - fc.length, ultima_fecha: fc.length ? fc.sort().at(-1) : null, por_anio: porAnio, nota: 'Fecha de conteo del maestro de ubicaciones.' };
   const cuenta = (k) => { const o = {}; for (const u of ub) o[u[k]] = (o[u[k]] || 0) + 1; return o; };
@@ -474,15 +485,18 @@ export async function construir(archivos, cfg, avance = () => {}) {
   const cod = (k) => codificar(ub.map(u => u[k] ?? null));
   const [ar, arN] = cod('area'), [emC, emN] = cod('estado_m'), [acC, acN] = cod('acceso'), [euC, euN] = cod('est_ubic'), [zoC, zoN] = cod('zona'), [teC, teN] = cod('estiba');
   const ubic = { cod: ub.map(u => u.cod), zo: zoC, te: teC, eu: euC, ar, em: emC, ac: acC, m: ub.map(u => u.en_maestro ? 1 : 0),
-    h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null), cv: ub.map(u => u.cap || null), cu: ub.map(u => u.capU || null), ut: ub.map(u => u.util == null ? null : u.util ? 1 : 0), as: ub.map(u => u.asig ? 1 : 0) };
+    h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null), cv: ub.map(u => u.cap || null), cu: ub.map(u => u.capU || null), ut: ub.map(u => u.util == null ? null : u.util ? 1 : 0), as: ub.map(u => u.asig ? 1 : 0),
+    ro: ub.map(u => u.reabOk == null ? null : u.reabOk ? 1 : 0), pe: ub.map(u => u.pend ? 1 : 0), cp: ub.map(u => u.cntPend ? 1 : 0) };
   // ---------- slotting amarrado del WMS (operaciones de reabastecimiento): artículo → ubicación de picking con máximo y mínimo en unidades
   let reab = null, reabInfo = null;
   if (archivos.reabasto && archivos.reabasto.length) {
-    const filas = await leerVarios(archivos.reabasto, 'Leyendo operaciones de reabastecimiento…', avance); reab = { i: [], u: [], max: [], min: [], zm: [] }; let sinArt = 0, sinUb = 0;
+    const filas = await leerVarios(archivos.reabasto, 'Leyendo operaciones de reabastecimiento…', avance); reab = { i: [], u: [], max: [], min: [], zm: [], ou: [], os: [] }; let sinArt = 0, sinUb = 0, enPct = 0;
     for (const r of filas) { const s = txt(r.sku), c = txt(r.ubic); if (!s || !c) continue; const i = idxItem.get(s), u = idxUb.get(c);
-      if (i == null) { sinArt++; continue; } if (u == null) { sinUb++; continue; }
-      reab.i.push(i); reab.u.push(u); reab.max.push(num(r.max_u) > 0 ? num(r.max_u) : null); reab.min.push(num(r.min_u) ?? null); reab.zm.push(txt(r.zona_mov) || null); }
-    reabInfo = { archivo: nombres(archivos.reabasto), fecha: fechaArchivos(archivos.reabasto), rezago_dias: fechaArchivos(archivos.reabasto) ? diasEntre(hoy, fechaArchivos(archivos.reabasto)) : null, filas: filas.length, usadas: reab.i.length, sin_articulo_en_inventario: sinArt, ubicacion_desconocida: sinUb };
+      if (u == null) { sinUb++; continue; }
+      if (i == null) { sinArt++; reab.ou.push(u); reab.os.push(s); continue; }   // regla de un artículo hoy sin existencia: la posición sigue ocupada en el WMS
+      reab.i.push(i); reab.u.push(u); const pct = verdad(r.pct); if (pct) enPct++;   // en porcentaje: no son unidades, se usa la capacidad por volumen
+      reab.max.push(!pct && num(r.max_u) > 0 ? num(r.max_u) : null); reab.min.push(pct ? null : num(r.min_u) ?? null); reab.zm.push(txt(r.zona_mov) || null); }
+    reabInfo = { archivo: nombres(archivos.reabasto), fecha: fechaArchivos(archivos.reabasto), rezago_dias: fechaArchivos(archivos.reabasto) ? diasEntre(hoy, fechaArchivos(archivos.reabasto)) : null, filas: filas.length, usadas: reab.i.length, sin_articulo_en_inventario: sinArt, ubicacion_desconocida: sinUb, en_porcentaje: enPct };
   }
   const firma = `${hoy}-${Date.now().toString(36)}`;
   const meta = { generado: new Date().toLocaleString('es-CO'), firma, unidad_negocio: cfg.bodega || 'Mi bodega', hoy,
@@ -504,14 +518,14 @@ export async function construir(archivos, cfg, avance = () => {}) {
   meta.historial = { fotos: hf.length, desde: hf[0], hasta: hf.at(-1) };
   // demanda por flujo, alineada con los artículos (slotting separado por flujo: cada uno con sus áreas)
   let flujos = null;
-  if (Object.keys(LF).length) { const nombres = ['General', ...(cfg.flujos || []).map(x => x.nombre).filter(n => n && n !== 'General')], porItem = {};
+  if (Object.keys(LF).length) { const nombres = [GEN, ...(cfg.flujos || []).map(x => x.nombre).filter(n => n && n !== GEN)], porItem = {};
     for (const n of nombres) { const M = LF[n] || {}, o = { v30: [], v90: [], vprev30: [], l30: [], l90: [], cv90: [] };
       for (const g of gs) { const x = M[g.sku]; o.v30.push(x ? x.v30 : 0); o.v90.push(x ? x.v90 : 0); o.vprev30.push(x ? x.vprev30 : 0); o.l30.push(x ? x.l30 : 0); o.l90.push(x ? x.l90 : 0);
         o.cv90.push(x && x.v90 > 0 ? Math.sqrt(Math.max(0, x.sq90 / 90 - (x.v90 / 90) ** 2)) / (x.v90 / 90) : null); }
       porItem[n] = o; }
     const resto = (cfg.flujos || []).flatMap(x => x.areas || []);
-    flujos = { nombres, areas: Object.fromEntries(nombres.map(n => [n, n === 'General' ? { excepto: resto } : { solo: ((cfg.flujos || []).find(x => x.nombre === n) || {}).areas || [] }])),
-      prefijos: Object.fromEntries((cfg.flujos || []).map(x => [x.nombre, x.prefijos])), porItem }; }
+    flujos = { nombres, areas: Object.fromEntries(nombres.map(n => [n, n === GEN ? { excepto: resto } : { solo: ((cfg.flujos || []).find(x => x.nombre === n) || {}).areas || [] }])),
+      prefijos: Object.fromEntries((cfg.flujos || []).map(x => [x.nombre, x.prefijos])), porItem, general: GEN }; }
   return { paquete: { meta, items, ubic, det, flujos, reab }, diarias, historial };
 }
 

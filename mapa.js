@@ -704,7 +704,7 @@ export function crearMapa(E, U) {
   // Reabasto: categoría de una ubicación según los días que le dura lo que tiene y si el artículo tiene stock en reserva.
   function slotW(u) {   // estado del slotting del WMS de una posición de picking activa: 'si' amarrada · 'stock' sin slotting con existencia · 'vacia' sin slotting y vacía
     const r = E.reab && E.slot && SL(u).ub[u]; if (!r || !r.pick || (E.ubic.fuera && E.ubic.fuera[u])) return null;
-    return r.reab ? 'si' : r.asig ? 'asig' : r.q > 0 ? 'stock' : 'vacia';
+    return r.reab || r.reabAgot ? 'si' : r.asig ? 'asig' : r.q > 0 ? 'stock' : 'vacia';
   }
   // slotting de cada ubicación: el del flujo dueño de su área (su demanda) o el de la demanda total, según el selector "Demanda"
   const SL = (u) => (E.slotDe ? E.slotDe(u) : null) || E.slot;

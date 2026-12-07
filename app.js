@@ -422,11 +422,22 @@ export function calidad() {
   if (!E.calidad || E.calidad.cal !== cal || E.calidad.slot !== E.slot) { E.calidad = calidadSlotting(E, E.slot, (u) => cal.res.get(u), E.P); E.calidad.cal = cal; E.calidad.slot = E.slot; }
   return E.calidad;
 }
-function fraseTarea(t, html = true) {
+function fraseTarea(t, html = true) {   // la instrucción + avisos del maestro de ubicaciones sobre las posiciones que toca
+  const U = html ? enlU : fmtU, ub = E.ubic, av = [], crea = ['AMARRAR', 'ASIGNAR', 'A_ORO', 'AMPLIAR'].includes(t.tipo);
+  const tieneRegla = (u, i) => !!E.reab && E.reab.u.some((x, k) => x === u && E.reab.i[k] === i);
+  if (['A_ORO', 'AMPLIAR', 'LIBERAR', 'SIN_VENTA'].includes(t.tipo) && t.a != null && t.de != null && t.q > 0)   // mover lo físico sin mover la regla deja al WMS resurtiendo la posición vieja
+    av.push(t.swap ? 'Intercambiar también, en el WMS, las reglas de reabastecimiento de las dos posiciones.' : tieneRegla(t.de, t.i) ? `En el WMS, pasar su regla de reabastecimiento de ${U(t.de)} a ${U(t.a)}.` : '');
+  if (crea && t.a != null && ub.ro && ub.ro[t.a] === 0) av.push(`En el maestro de ubicaciones, marcar «Reabastecimiento» en ${U(t.a)} (hoy está desmarcado).`);
+  for (const u of new Set([t.de, t.a].filter(x => x != null))) {
+    if (ub.pe && ub.pe[u]) av.push(`${U(u)} tiene un movimiento pendiente en el WMS: verificar antes de mover.`);
+    if (ub.cp && ub.cp[u]) av.push(`${U(u)} tiene un conteo pendiente: contarla antes de mover.`); }
+  const extra = av.filter(Boolean); return fraseBase(t, html) + (extra.length ? ' ' + extra.join(' ') : '');
+}
+function fraseBase(t, html = true) {
   const U = html ? enlU : fmtU, M = (m) => NOM_MED[m || 0].toLowerCase(), n = t.nota ? ' ' + t.nota : '';
   switch (t.tipo) {
     case 'RESURTIR': return `Bajar ${N(t.q)} u de la reserva ${U(t.de)} a la posición ${U(t.a)}. Hoy alcanza para ${dD(t.hoy)}; queda con ${dD(t.hoyDesp)}.${t.cobAntes != null && t.cobAntes < E.P.diasCaraMin ? ' La posición es pequeña: ni llena aguanta el mínimo.' : ''}`;
-    case 'A_ORO': return t.a == null ? `Está en ${U(t.de)} (${M(t.medAntes)}).${n}` : t.swap ? `Intercambiar ${U(t.de)} (${M(t.medAntes)}) con ${U(t.a)} (oro), que hoy tiene un artículo C o sin venta.${n}` : `Mover ${N(t.q)} u de ${U(t.de)} (${M(t.medAntes)}) a ${U(t.a)} (${M(t.medDesp)}, vacía).${n}`;
+    case 'A_ORO': return t.a == null ? `Está en ${U(t.de)} (${M(t.medAntes)}).${n}` : t.swap ? `Intercambiar ${U(t.de)} (${M(t.medAntes)}) con ${U(t.a)} (oro), que hoy tiene un artículo C o sin venta.${n}` : !(t.q > 0) ? `Hoy no tiene existencia en ${U(t.de)} (${M(t.medAntes)}): no hay nada que mover. Cambiar en el WMS su regla de reabastecimiento a ${U(t.a)} (${M(t.medDesp)}, vacía) y surtirla desde la reserva.${n}` : `Mover todo lo que haya en ${U(t.de)} (${M(t.medAntes)}; hoy ${N(t.q)} u) a ${U(t.a)} (${M(t.medDesp)}, vacía).${n}`;
     case 'AMPLIAR': return t.a == null ? `Posición ${U(t.de)}: caben ${N(t.capAntes)} u y se venden ${N(t.media, nf1)} al día.${n}` : `Mover de ${U(t.de)} a ${U(t.a)} (${M(t.medDesp)}, vacía): la capacidad pasa de ${N(t.capAntes)} a ${N(t.capDesp)} u.${n}`;
     case 'AMARRAR': return `Ya está en ${U(t.a)} (${M(t.medDesp)}) con ${N(t.q)} u y esa posición no tiene slotting: crear ahí su regla de reabastecimiento${t.capDesp ? ` (máximo ${N(t.capDesp)} u)` : ''}, sin mover nada.${n}`;
     case 'ASIGNAR': return t.a == null ? `Solo está en la reserva ${U(t.de)}.${n}` : `Bajar ${N(t.q)} u de la reserva ${U(t.de)} a ${U(t.a)} (${M(t.medDesp)}, vacía).${n}`;
@@ -517,12 +528,12 @@ E.slotDe = (u) => {
   let c = E.cacheMapa;
   if (!c || c.slot !== E.slot) {
     const S = {}, dueno = new Map(); for (const n of F.nombres) S[n] = (E.cacheFlujo[n] && E.cacheFlujo[n].slot === E.slot && E.cacheFlujo[n].S) || calcularSlotting(vistaFlujo(n), E.P);
-    const deArea = (a) => { let n = dueno.get(a); if (n === undefined) dueno.set(a, n = F.nombres.find(x => x !== 'General' && ((F.areas[x] || {}).solo || []).includes(a)) || 'General'); return n; };
+    const deArea = (a) => { let n = dueno.get(a); if (n === undefined) dueno.set(a, n = F.nombres.find(x => x !== (F.general || 'General') && ((F.areas[x] || {}).solo || []).includes(a)) || F.general || 'General'); return n; };
     c = E.cacheMapa = { slot: E.slot, fn: (u) => S[deArea(areaDeCod(E.ubic.cod[u]))] || null };
   }
   return c.fn(u);
 };
-function slottingDelFlujo() { return datosFlujo(E.paqFlujos ? (E.flujoSlot && E.paqFlujos.porItem[E.flujoSlot] ? E.flujoSlot : 'General') : null); }
+function slottingDelFlujo() { return datosFlujo(E.paqFlujos ? (E.flujoSlot && E.paqFlujos.porItem[E.flujoSlot] ? E.flujoSlot : (E.paqFlujos.general || 'General')) : null); }
 function datosFlujo(n) {
   const cal = E.mapa.st.cal;
   if (!n) return { EF: E, S: E.slot, Q: calidad(), n: null };
@@ -535,7 +546,7 @@ function selectorFlujo(n) {
   if (!n) return '';
   const F = E.paqFlujos, desc = (x) => { const a = F.areas[x] || {}; return a.solo ? 'áreas ' + a.solo.join(', ') : 'todas las áreas' + ((a.excepto || []).length ? ' menos ' + a.excepto.join(', ') : ''); };
   return `<div class="tarjeta"><div class="filtros"><label>Slotting de<select id="sqFlujo">${F.nombres.map(x => `<option value="${esc(x)}" ${x === n ? 'selected' : ''}>${esc(x)} · ${esc(desc(x))}</option>`).join('')}</select></label>
-    <span class="nota-mini">Cada flujo usa solo la demanda de sus pedidos (${F.nombres.filter(x => x !== 'General').map(x => `${esc(x)}: ${esc((F.prefijos[x] || []).join(', '))}`).join(' · ')}; General: los demás) y solo reubica dentro de sus áreas. En el Gemelo 3D, cada ubicación usa la demanda del flujo de su área (se puede cambiar a la demanda total con el selector "Demanda" del mapa); las fichas de artículo usan la demanda total.</span></div></div>`;
+    <span class="nota-mini">Cada flujo usa solo la demanda de sus pedidos (${F.nombres.filter(x => x !== (F.general || 'General')).map(x => `${esc(x)}: ${esc((F.prefijos[x] || []).join(', '))}`).join(' · ')}; ${esc(F.general || 'General')}: los demás) y solo reubica dentro de sus áreas. En el Gemelo 3D, cada ubicación usa la demanda del flujo de su área (se puede cambiar a la demanda total con el selector "Demanda" del mapa); las fichas de artículo usan la demanda total.</span></div></div>`;
 }
 function tarjetaTamano(T) {
   const k = T.cuenta, cm3 = (v) => v == null ? '—' : v >= 1e6 ? N(v / 1e6, nf2) + ' m³' : N(v / 1000, nf0) + ' L';
@@ -586,21 +597,25 @@ function tarjetaResumen(I, C, c, Ah, Q) {
   const kpi = (color, tit, h, d, sub, bueno = 'baja') => `<div class="kpi ${color}"><span class="t">${tit}</span>
     <span class="v" style="display:flex;gap:14px;align-items:flex-end"><span><span class="nota-mini" style="display:block">Hoy</span>${h}</span><span style="font-size:.6em;color:#868e96;padding-bottom:4px">→</span><span><span class="nota-mini" style="display:block">Con las tareas</span>${d}</span></span>
     <span class="s">${sub}</span></div>`;
-  const resto = (n, porque) => n ? ` Quedan ${N(n)}: ${porque}.` : '';
+  const partes = (l) => l.filter(([n]) => n > 0).map(([n, t]) => `${N(n)} ${t}`).join('; ');
+  const motivos = (o) => [[o.sinEspacio, 'están en reserva y no hay posición vacía para ellos'], [o.intercambio, 'están en una posición que se usa en un intercambio: quedan donde lo diga esa tarea'],
+    [o.amarradaOtro, 'están en una posición amarrada a otro artículo que hoy está agotado: pasar esa regla a este artículo o sacarlo'], [o.compartida, 'comparten posición con el artículo amarrado ahí: sacarlos o revisar la regla'],
+    [o.otroFlujo, 'su existencia está en el picking del otro flujo (se surten de allá)'], [o.otraZona, 'su existencia está en averías u otras ubicaciones especiales'], [o.agotado, 'no tienen existencia']];
   return `<div class="tarjeta">
     <div class="nota-mini">${r.wms ? '<b>Hoy</b> = como está configurado el slotting en el WMS (operaciones de reabastecimiento).' : '<b>Hoy</b> = donde está la existencia de picking (falta el archivo de reabastecimiento).'} <b>Con las tareas</b> = como quedaría si se hacen todas las tareas del paso 2.</div>
     <div class="kpis">
       ${kpi('verde', 'Artículos bien ubicados', pc(r.bien[0], r.conRegla), pc(r.bien[1], r.conRegla), `De ${N(r.conRegla)} artículos, hoy ${N(r.bien[0])} están en la medalla que les corresponde (A en oro, B en plata u oro, C y sin venta fuera de oro). Con las tareas serían ${N(r.bien[1])}. Más alto es mejor.`)}
-      ${kpi('rojo', 'Artículos A (los más pedidos) sin ubicación oro', N(r.aFuera[0]), N(r.aFuera[1]), `Hoy se recogen lejos del destello o a mala altura: cada pedido camina de más.${resto(r.aFuera[1], 'no hay oro libre para ellos en su área')}`)}
-      ${kpi('ambar', 'Artículos con venta sin posición de picking', N(r.sinPick[0]), N(r.sinPick[1]), `Hoy, para cada pedido de ellos hay que bajar de la reserva.${resto(r.sinPick[1], 'no hay posición de picking vacía para ellos')}`)}
+      ${kpi('rojo', 'Artículos A (los más pedidos) sin ubicación oro', N(r.aFuera[0]), N(r.aFuera[1]), `Hoy se recogen lejos del destello o a mala altura: cada pedido camina de más.${r.aFuera[1] ? ` Quedan ${N(r.aFuera[1])}: ${partes([[r.restoA.amarrar, 'se amarran donde están (plata o bronce) y se llevan a oro al ordenar'], [r.restoA.plata, 'suben solo a plata: no hay oro libre donde quepan'], [r.restoA.sinOro, 'no hay oro libre en su área (primero liberar una)'], ...motivos(r.restoA)])}.` : ''}`)}
+      ${kpi('ambar', 'Artículos con venta sin posición de picking amarrada', N(r.sinPick[0]), N(r.sinPick[1]), `Ninguna posición de picking con su regla de reabastecimiento: el WMS no los resurte y se recogen de donde estén (otra posición o la reserva).${r.sinPick[1] ? ` Quedan ${N(r.sinPick[1])}: ${partes(motivos(r.restoP))}.` : ''}`)}
       ${kpi('violeta', 'Posiciones oro ocupadas por C o sin venta', N(r.oroCS[0]), N(r.oroCS[1]), `Hoy ocupan el mejor sitio artículos que casi no se piden; con las tareas se liberan para los A.`)}
     </div>
     ${r.wms && r.wms.ubSin.length ? `<div class="aviso" style="margin:10px 0;border:1px solid #f0c987;border-radius:6px;line-height:1.6">
       <b>${N(r.wms.ubSin.length)} de ${N(r.wms.ubPick)} posiciones de picking activas no tienen slotting en el WMS</b> (ningún artículo amarrado en el reabastecimiento).
+      ${r.wms.ubAgot && r.wms.ubAgot.length ? `<br>No se cuentan aquí ${N(r.wms.ubAgot.length)} posiciones amarradas a artículos que hoy no tienen existencia: siguen siendo de ese artículo en el WMS y no se usan como destino de ninguna tarea${r.wms.ubAgot.some(x => x.q > 0) ? ` (${N(r.wms.ubAgot.filter(x => x.q > 0).length)} tienen existencia de otro artículo: revisar la regla o sacar ese artículo)` : ''}.` : ''}
       ${r.wms.ubSinAsig ? `<br><b>${N(r.wms.ubSinAsig)} están asignadas a un artículo en el maestro de ubicaciones, pero sin regla de reabastecimiento</b> (sin máximo ni mínimo): tienen dueño, pero nadie las resurte.` : ''}
-      <br><b>${N(r.wms.ubSinStock)} no están asignadas y tienen existencia</b>: el WMS no las resurte; cuando se acaban, el pedido se queda sin ubicación fija.
+      <br><b>${N(r.wms.ubSinStock)} no están asignadas y tienen existencia</b>: el WMS no las resurte; cuando se acaban, el pedido se queda sin ubicación fija. Con las tareas, ${N(r.wms.ubSinStockAmarra)} se amarran al artículo que ya tienen; las demás guardan artículos sin venta, de otro flujo o que se mueven en otra tarea.
       <br><b>${N(r.wms.ubSinVacia)} no están asignadas y están vacías</b>: posiciones libres para amarrar artículos que hoy no tienen slotting
-      (${['oro', 'plata', 'bronce'].map((m, k) => `${N(r.wms.ubSinMed[k])} ${m}`).join(' · ')}${r.wms.ubSinVacia - r.wms.ubSinMed.reduce((a, b) => a + b, 0) ? ` · ${N(r.wms.ubSinVacia - r.wms.ubSinMed.reduce((a, b) => a + b, 0))} sin medalla (fuera del plano)` : ''}).
+      (${['oro', 'plata', 'bronce'].map((m, k) => `${N(r.wms.ubSinMed[k])} ${m}`).join(' · ')}${r.wms.ubSinVacia - r.wms.ubSinMed.reduce((a, b) => a + b, 0) ? ` · ${N(r.wms.ubSinVacia - r.wms.ubSinMed.reduce((a, b) => a + b, 0))} sin medalla (fuera del plano)` : ''}). Las tareas usan ${N(r.wms.ubSinVaciaUsa)}; las que sobran no sirven para lo pendiente (no caben, la medalla no corresponde, tienen un movimiento o un conteo pendiente) o no hacen falta.
       En el Gemelo 3D, indicador “Slotting WMS”, se ven en el plano.
       <button id="sqSinSlot" style="margin-left:6px">Exportar la lista a CSV</button></div>` : ''}
     <details><summary>Ver todos los indicadores${r.wms ? ' y el slotting del WMS' : ''}</summary>
