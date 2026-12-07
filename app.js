@@ -506,8 +506,20 @@ function vistaFlujo(n) {
   const zo = E.ubic.zo.map((z, u) => fuera[u] ? io : z);
   return { ...E, items, ubic: { ...E.ubic, zo, fuera }, meta: { ...E.meta, zonas } };
 }
-function slottingDelFlujo() {
-  const n = E.paqFlujos ? (E.flujoSlot && E.paqFlujos.porItem[E.flujoSlot] ? E.flujoSlot : 'General') : null, cal = E.mapa.st.cal;
+// Mapa 3D por demanda de su área: cada ubicación usa el slotting del flujo dueño de su área (o el total, según el selector "Demanda" del mapa)
+E.slotDe = (u) => {
+  const F = E.paqFlujos; if (!F || !E.slot || localStorage.getItem('cedi.mapaDemanda') === 'total') return null;
+  let c = E.cacheMapa;
+  if (!c || c.slot !== E.slot) {
+    const S = {}, dueno = new Map(); for (const n of F.nombres) S[n] = (E.cacheFlujo[n] && E.cacheFlujo[n].slot === E.slot && E.cacheFlujo[n].S) || calcularSlotting(vistaFlujo(n), E.P);
+    const deArea = (a) => { let n = dueno.get(a); if (n === undefined) dueno.set(a, n = F.nombres.find(x => x !== 'General' && ((F.areas[x] || {}).solo || []).includes(a)) || 'General'); return n; };
+    c = E.cacheMapa = { slot: E.slot, fn: (u) => S[deArea(areaDeCod(E.ubic.cod[u]))] || null };
+  }
+  return c.fn(u);
+};
+function slottingDelFlujo() { return datosFlujo(E.paqFlujos ? (E.flujoSlot && E.paqFlujos.porItem[E.flujoSlot] ? E.flujoSlot : 'General') : null); }
+function datosFlujo(n) {
+  const cal = E.mapa.st.cal;
   if (!n) return { EF: E, S: E.slot, Q: calidad(), n: null };
   const c = E.cacheFlujo[n];
   if (c && c.slot === E.slot && c.cal === cal) return c;
@@ -518,7 +530,7 @@ function selectorFlujo(n) {
   if (!n) return '';
   const F = E.paqFlujos, desc = (x) => { const a = F.areas[x] || {}; return a.solo ? 'áreas ' + a.solo.join(', ') : 'todas las áreas' + ((a.excepto || []).length ? ' menos ' + a.excepto.join(', ') : ''); };
   return `<div class="tarjeta"><div class="filtros"><label>Slotting de<select id="sqFlujo">${F.nombres.map(x => `<option value="${esc(x)}" ${x === n ? 'selected' : ''}>${esc(x)} · ${esc(desc(x))}</option>`).join('')}</select></label>
-    <span class="nota-mini">Cada flujo usa solo la demanda de sus pedidos (${F.nombres.filter(x => x !== 'General').map(x => `${esc(x)}: ${esc((F.prefijos[x] || []).join(', '))}`).join(' · ')}; General: los demás) y solo reubica dentro de sus áreas. El mapa 3D y las fichas de artículo usan la demanda total.</span></div></div>`;
+    <span class="nota-mini">Cada flujo usa solo la demanda de sus pedidos (${F.nombres.filter(x => x !== 'General').map(x => `${esc(x)}: ${esc((F.prefijos[x] || []).join(', '))}`).join(' · ')}; General: los demás) y solo reubica dentro de sus áreas. En el Gemelo 3D, cada ubicación usa la demanda del flujo de su área (se puede cambiar a la demanda total con el selector "Demanda" del mapa); las fichas de artículo usan la demanda total.</span></div></div>`;
 }
 function tarjetaTamano(T) {
   const k = T.cuenta, cm3 = (v) => v == null ? '—' : v >= 1e6 ? N(v / 1e6, nf2) + ' m³' : N(v / 1000, nf0) + ' L';
@@ -627,6 +639,7 @@ function celdaWms(f) {
     ${w.bien === false ? '<span class="etq mal">Fuera de su medalla</span>' : w.bien ? '<span class="etq bien">Bien</span>' : ''}${w.corto ? '<span class="etq mal">Máximo corto</span>' : ''}${w.fuera ? '<span class="etq">Stock en otra ubicación</span>' : ''}${f.abc === 'S' ? '<span class="etq">Sin venta</span>' : ''}`;
 }
 function enlazarIdeal(I) {
+  if ($('#sqPlanOlas')) $('#sqPlanOlas').onclick = () => descargarPlanOlas().catch(e => alert('No se pudo armar el plan: ' + e.message));
   if ($('#sqSinSlot')) $('#sqSinSlot').onclick = () => exportarSinSlot(I.res.wms.ubSin);
   const F = E.filtros.ideal || (E.filtros.ideal = { area: '', abc: '', abcA: '', est: 'mal', texto: '', lim: 200 });
   const pintar = () => {
@@ -648,6 +661,68 @@ function enlazarIdeal(I) {
   for (const [id, k] of [['uiArea', 'area'], ['uiAbc', 'abc'], ['uiAbcA', 'abcA'], ['uiEst', 'est']]) { $('#' + id).value = F[k]; $('#' + id).onchange = e => { F[k] = e.target.value; F.lim = 200; pintar(); }; }
   $('#uiTexto').value = F.texto; $('#uiTexto').oninput = e => { F.texto = e.target.value; clearTimeout(enlazarIdeal.t); enlazarIdeal.t = setTimeout(() => { F.lim = 200; pintar(); }, 200); };
   pintar();
+}
+// ---- Plan de trabajo por olas (Excel): surtir → reglas en el WMS → crear picking → ordenar, con todos los flujos y los datos cargados hoy
+const COLOR_TAREA = { RESURTIR: 'FFE3E3', SIN_RESPALDO: 'F3D9FA', AMARRAR: 'C3FAE8', REGLA: 'C3FAE8', ASIGNAR: 'D3F9D8', A_ORO: 'FFF3BF', LIBERAR: 'E2ECFB', AMPLIAR: 'FFE8CC', SIN_VENTA: 'E9ECEF' };
+async function descargarPlanOlas() {
+  const { libroXlsx } = await import('./xlsx.js');
+  const F = E.paqFlujos, P = E.P, T = [], SS = [], flujos = F ? F.nombres : [null];
+  for (const n of flujos) { const { EF, S, Q } = datosFlujo(n), I = ubicacionIdeal(EF, S, Q, P), fl = n || 'Todo';
+    for (const t of Q.tareas) T.push({ ...t, fl }); if (I.res.wms) for (const r of I.res.wms.ubSin) SS.push({ ...r, fl }); }
+  const orden = (a, b) => flujos.indexOf(a.fl === 'Todo' ? null : a.fl) - flujos.indexOf(b.fl === 'Todo' ? null : b.fl);
+  const de = (...tipos) => T.filter(t => tipos.includes(t.tipo)).sort((a, b) => orden(a, b) || b.prio - a.prio);
+  const cu = (u) => u == null ? '' : E.ubic.cod[u], sku = (i) => E.items[i].sku, des = (i) => E.items[i].desc || '', med = (m) => NOM_MED[m || 0];
+  const minimo = (t) => t.media > 0 ? Math.max(1, Math.ceil(t.media * P.diasCaraMin)) : '', r1 = (v) => v == null ? '' : Math.round(v * 10) / 10, ent = (v) => v == null ? '' : Math.round(v);
+  const nom = (t) => TAREAS[t.tipo][0], hecho = (cols) => ({ col: cols.length - 2, valores: ['Sí', 'No', 'No aplica'] }), pinta = (col) => (f) => ({ col, rgb: f.__c });
+  const conColor = (filas, ts) => filas.map((f, k) => Object.assign(f, { __c: COLOR_TAREA[ts[k]] }));
+  const C = (t, w, largo) => ({ t, w, largo });
+  // ola 1
+  const o1 = de('RESURTIR', 'SIN_RESPALDO');
+  const c1 = [C('#', 5), C('Flujo', 9), C('Tarea', 20), C('Quién', 16), C('Artículo', 16), C('Descripción', 30, 1), C('ABC', 6), C('Bajar de (reserva)', 15), C('Llevar a (picking)', 15), C('Cantidad (u)', 10), C('Hoy alcanza (d)', 10), C('Qué hacer', 60, 1), C('Hecho', 9), C('Observación', 30, 1)];
+  const f1 = conColor(o1.map((t, k) => [k + 1, t.fl, nom(t), t.tipo === 'RESURTIR' ? 'Piso' : 'Compras / abastecimiento', sku(t.i), des(t.i), t.abc, t.tipo === 'RESURTIR' ? cu(t.de) : '', cu(t.a ?? t.de), ent(t.q), r1(t.hoy), fraseTarea(t, false), '', '']), o1.map(t => t.tipo));
+  // ola 2a: amarrar donde ya está + asignadas sin regla
+  const am = de('AMARRAR'), sinRegla = SS.filter(r => r.asig).sort((a, b) => orden(a, b) || a.med - b.med);
+  const c2 = [C('#', 5), C('Flujo', 9), C('Tarea', 22), C('Ubicación', 13), C('Medalla', 9), C('Artículo', 16), C('Descripción', 30, 1), C('ABC', 6), C('Tiene hoy (u)', 10), C('Máximo sugerido (u)', 11), C('Mínimo sugerido (u)', 11), C('Qué hacer', 60, 1), C('Hecho', 9), C('Observación', 30, 1)];
+  const f2 = conColor([...am.map(t => [t.fl, nom(t), cu(t.a), med(t.medDesp), sku(t.i), des(t.i), t.abc, ent(t.q), ent(t.capDesp), minimo(t), fraseTarea(t, false)]),
+    ...sinRegla.map(r => [r.fl, 'Regla de reabastecimiento', cu(r.u), med(r.med), r.skus.map(sku).join(' ') || '(consultar en el WMS a qué artículo está asignada)', '', '', ent(r.q), '', '',
+      'La posición está asignada a un artículo en el maestro, pero no tiene regla de reabastecimiento: crear su máximo y mínimo para que el WMS la resurta.'])].map((f, k) => [k + 1, ...f, '', '']),
+    [...am.map(() => 'AMARRAR'), ...sinRegla.map(() => 'REGLA')]);
+  // ola 2b
+  const cp = de('ASIGNAR');
+  const c3 = [C('#', 5), C('Flujo', 9), C('Tarea', 22), C('Artículo', 16), C('Descripción', 30, 1), C('ABC', 6), C('Líneas 90 d', 9), C('Bajar de (reserva)', 15), C('Llevar a (picking vacía)', 15), C('Medalla destino', 10), C('Cantidad (u)', 10), C('Mínimo sugerido (u)', 11), C('Qué hacer', 55, 1), C('Hecho', 9), C('Observación', 30, 1)];
+  const f3 = conColor(cp.map((t, k) => [k + 1, t.fl, nom(t), sku(t.i), des(t.i), t.abc, ent(t.l90), cu(t.de), cu(t.a), t.a != null ? med(t.medDesp) : '', ent(t.q), minimo(t), fraseTarea(t, false), '', '']), cp.map(t => t.tipo));
+  // ola 3
+  const o3 = de('A_ORO', 'LIBERAR', 'AMPLIAR', 'SIN_VENTA');
+  const c4 = [C('#', 5), C('Flujo', 9), C('Tarea', 24), C('Artículo', 16), C('Descripción', 30, 1), C('ABC', 6), C('Líneas 90 d', 9), C('De ubicación', 13), C('Medalla hoy', 10), C('A ubicación', 13), C('Medalla después', 10), C('Intercambio', 10), C('Cantidad hoy (u)', 10), C('Qué hacer', 55, 1), C('Hecho', 9), C('Observación', 30, 1)];
+  const f4 = conColor(o3.map((t, k) => [k + 1, t.fl, nom(t), sku(t.i), des(t.i), t.abc, ent(t.l90), cu(t.de), med(t.medAntes), cu(t.a), t.a != null ? med(t.medDesp) : '', t.swap ? 'Sí' : '', ent(t.q), fraseTarea(t, false), '', '']), o3.map(t => t.tipo));
+  // referencia
+  const sit = (r) => r.asig ? 'Asignada en el maestro sin regla de reabastecimiento (sin máximo ni mínimo)' : r.q > 0 ? 'Sin asignar y con existencia: el WMS no la resurte' : 'Sin asignar y vacía: disponible para amarrar un artículo';
+  const ref = [...SS].sort((a, b) => orden(a, b) || sit(a).localeCompare(sit(b)) || cu(a.u).localeCompare(cu(b.u)));
+  const f5 = ref.map((r, k) => [k + 1, r.fl, cu(r.u), areaDeCod(cu(r.u)), med(r.med), ent(r.q), r.skus.map(sku).join(' '), sit(r)]);
+  // cómo usar
+  const nF = flujos.map(n => n || 'Todo'), cuenta = (fl, ...tipos) => T.filter(t => t.fl === fl && tipos.includes(t.tipo)).length;
+  const fila = (txt, fn) => { const v = nF.map(fn); return [txt, ...v, v.reduce((a, b) => a + b, 0)]; };
+  const resumen = [fila('1 Surtir · Resurtir hoy', fl => cuenta(fl, 'RESURTIR')), fila('1 Surtir · Sin respaldo (avisar a compras)', fl => cuenta(fl, 'SIN_RESPALDO')),
+    fila('2a Reglas WMS · Amarrar donde ya está', fl => cuenta(fl, 'AMARRAR')), fila('2a Reglas WMS · Asignadas sin regla', fl => sinRegla.filter(r => r.fl === fl).length),
+    fila('2b Crear posición de picking', fl => cuenta(fl, 'ASIGNAR')), fila('3 Ordenar · Mover A a oro', fl => cuenta(fl, 'A_ORO')),
+    fila('3 Ordenar · Liberar oro / cambiar de tamaño', fl => cuenta(fl, 'LIBERAR', 'AMPLIAR', 'SIN_VENTA'))];
+  const m = E.meta, corte = fechaCorta(m.wms.corte);
+  const guia = `Datos del tablero al ${corte} (inventario WMS; ventas al ${fechaCorta(m.ventas.corte)}${E.reab ? '; operaciones de reabastecimiento' : ''}).\n\n`
+    + 'ORDEN DE TRABAJO\n1. Surtir: todos los días, primero. Lo que se acaba hoy.\n2a. Reglas en el WMS (oficina): crear máximo y mínimo donde el artículo ya está. No se mueve nada.\n'
+    + '2b. Crear posición de picking (piso + WMS): bajar de la reserva a una posición vacía y crearle su regla.\n3. Ordenar: llevar los A a oro y liberar el oro ocupado por C o sin venta. Solo cuando la ola 2 esté terminada.\n\n'
+    + 'CÓMO SE USA\n• Cada hoja tiene "Hecho" (Sí / No / No aplica) y "Observación".\n• Antes de arrancar, validar en piso 10 a 15 ubicaciones de cada hoja. Recomendado: una sola área como piloto durante una semana.\n'
+    + '• La ola 1 cambia todos los días: descargue el plan del tablero el mismo día.\n'
+    + `• Máximo sugerido = capacidad de la posición (del WMS si la trae; si no, estimada por volumen): ajustarlo con la posición llena. Mínimo sugerido = ${P.diasCaraMin} días de venta.\n`
+    + '• Un artículo puede salir en la ola 1 y luego en la ola 3: en la ola 3 se mueve todo lo que haya en la posición, no solo la cantidad de hoy.';
+  const libro = libroXlsx([
+    { nombre: 'Cómo usar', titulo: 'Plan de trabajo de slotting por olas', nota: guia, notaAlto: 330, filtro: false, cols: [C('Hoja', 52), ...nF.map(n => C(n, 11)), C('Total', 11)], filas: resumen },
+    { nombre: '1 Surtir', titulo: 'Ola 1 · Surtir (todos los días)', nota: `Primero las de "Resurtir hoy": bajar la cantidad indicada de la reserva a la posición de picking. "Sin respaldo en reserva" no se hace en piso: avisar a compras o abastecimiento. Datos al ${corte}.`, cols: c1, filas: f1, lista: hecho(c1), color: pinta(2) },
+    { nombre: '2a Reglas WMS', titulo: 'Ola 2a · Crear la regla de reabastecimiento en el WMS (oficina, sin mover nada)', nota: `Lo hace quien tenga permiso en el WMS. "Amarrar donde ya está": el artículo ya está en esa posición de picking, que no tiene slotting; se crea ahí su regla. "Regla de reabastecimiento": la posición ya está asignada en el maestro pero no tiene máximo ni mínimo.`, cols: c2, filas: f2, lista: hecho(c2), color: pinta(2) },
+    { nombre: '2b Crear picking', titulo: 'Ola 2b · Crear posición de picking (piso + WMS)', nota: 'Artículos con venta que solo están en reserva. Bajar la cantidad a la posición vacía indicada y crear en el WMS su regla de reabastecimiento en esa posición. Si no hay ubicación vacía, anotarlo en Observación.', cols: c3, filas: f3, lista: hecho(c3), color: pinta(2) },
+    { nombre: '3 Ordenar', titulo: 'Ola 3 · Ordenar: llevar los A a oro y liberar el oro (después de las olas 1 y 2)', nota: 'Hacerla cuando todo lo de la ola 2 esté amarrado, para no mover dos veces. La cantidad es la de hoy: al mover, llevar todo lo que haya en la posición y actualizar en el WMS la regla de reabastecimiento a la nueva posición.', cols: c4, filas: f4, lista: hecho(c4), color: pinta(2) },
+    ...(SS.length ? [{ nombre: 'Ref Sin slotting', titulo: 'Referencia · Posiciones de picking activas sin slotting en el WMS', nota: 'Para consulta, no es una lista de tareas. Las que tienen tarea ya están en las olas 2a y 2b. Las vacías son las que se usan como destino.', cols: [C('#', 6), C('Flujo', 9), C('Ubicación', 13), C('Área', 6), C('Medalla', 12), C('Unidades hoy', 11), C('Artículos que tiene', 40, 1), C('Situación', 60, 1)], filas: f5 }] : []),
+  ]);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(libro); a.download = `plan_slotting_por_olas_${m.wms.corte}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function exportarSinSlot(L) {   // posiciones de picking activas sin artículo amarrado en el reabastecimiento
   const q = (x) => { const s = String(x ?? ''); return /[";\n]/.test(s) && !s.startsWith('="') ? '"' + s.replace(/"/g, '""') + '"' : s; };
@@ -701,6 +776,7 @@ async function vSlotting() {
   ${tarjetaResumen(I, Cap, c, Ah, Q)}
   ${tarjetaMedallas(T)}
   <h2 class="separador">2 · ¿Qué hay que hacer?</h2>
+  <div class="tarjeta"><button id="sqPlanOlas">Descargar plan por olas (Excel)</button> <span class="nota-mini">Para entregar al equipo: surtir → reglas en el WMS → crear picking → ordenar, con ${E.paqFlujos ? 'todos los flujos' : 'todas las áreas'} y los datos cargados hoy, con columnas “Hecho” y “Observación”.</span></div>
   <div class="tarjeta"><h2>Tareas: qué mover, de dónde y a dónde</h2>
     <div class="kpis mini">${Object.entries(TAREAS).map(([t, [nom, por]]) => `<div class="kpi clic ${F.tipos.includes(t) ? 'sel' : ''}" data-tt="${t}" title="${esc(por)}"><span class="t">${nom}</span><span class="v">${N(Q.porTipo[t])}</span></div>`).join('')}</div>
     <div class="filtros"><span class="nota-mini" style="align-self:center">Tareas: clic en una o varias tarjetas de arriba para combinarlas</span><button id="sqTodas">Todas las tareas (${N(Q.tareas.length)})</button>

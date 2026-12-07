@@ -440,7 +440,7 @@ export function crearMapa(E, U) {
   // ---------------------------------------------------------------- color
   function agregado(us) {  // us: índices de ubicación (E.ubic)
     const g = E.agUbic, r = { u: 0, edad: -1, sinFecha: 0, cat: [0, 0, 0, 0, 0, 0, 0], sinVta: 0, uM: 0, uF: 0, uP: 0, noMaestro: 0, rot: [0, 0, 0, 0, 0], venc: 99999, mov: 99999, nSku: 0, def: us.length, con: 0, eu: null, vd: 0, us, zo: us.length ? E.ubic.zo[us[0]] : null, te: us.length ? E.ubic.te[us[0]] : null, abc: [0, 0, 0, 0, 0, 0] };
-    for (const u of us) { if (!g.u[u]) continue; r.u += g.u[u]; if (g.edad[u] > r.edad) r.edad = g.edad[u]; r.sinFecha += g.sinFecha[u]; for (let k = 0; k < 7; k++) r.cat[k] += g.cat[k][u]; r.sinVta += g.sinVta[u]; r.uM += g.uM[u]; r.uF += g.uF[u]; r.uP += g.uP[u]; if (!E.ubic.m[u]) r.noMaestro++; for (let k = 0; k < 5; k++) r.rot[k] += g.rot[k][u]; if (g.venc[u] < r.venc) r.venc = g.venc[u]; r.vd += g.vd[u]; if (g.mov[u] < r.mov) r.mov = g.mov[u]; if (g.nSku[u] > r.nSku) r.nSku = g.nSku[u]; r.con++; r.eu = E.meta.estados_ubic_wms[E.ubic.eu[u]]; if (E.slot) for (let k = 0; k < 6; k++) r.abc[k] += E.slot.ubAbc[k][u]; }
+    for (const u of us) { if (!g.u[u]) continue; r.u += g.u[u]; if (g.edad[u] > r.edad) r.edad = g.edad[u]; r.sinFecha += g.sinFecha[u]; for (let k = 0; k < 7; k++) r.cat[k] += g.cat[k][u]; r.sinVta += g.sinVta[u]; r.uM += g.uM[u]; r.uF += g.uF[u]; r.uP += g.uP[u]; if (!E.ubic.m[u]) r.noMaestro++; for (let k = 0; k < 5; k++) r.rot[k] += g.rot[k][u]; if (g.venc[u] < r.venc) r.venc = g.venc[u]; r.vd += g.vd[u]; if (g.mov[u] < r.mov) r.mov = g.mov[u]; if (g.nSku[u] > r.nSku) r.nSku = g.nSku[u]; r.con++; r.eu = E.meta.estados_ubic_wms[E.ubic.eu[u]]; if (E.slot) for (let k = 0; k < 6; k++) r.abc[k] += SL(u).ubAbc[k][u]; }
     return r;
   }
   function colorDe(r) {
@@ -452,7 +452,7 @@ export function crearMapa(E, U) {
     if (st.color === 'slotw') { let k = null; for (const u of r.us) { const s = slotW(u); if (s && (k == null || ORDEN_SW.indexOf(s) < ORDEN_SW.indexOf(k))) k = s; } return k ? C.slotw[k] : null; }   // en módulos manda la peor
     if (st.color === 'reab') { let mejor = null; for (const u of r.us) { const k = reabK(u); if (k && (mejor == null || ORDEN_REAB.indexOf(k) < ORDEN_REAB.indexOf(mejor))) mejor = k; }
       return mejor ? C.reab[mejor] : null; }
-    if (st.color === 'cob') { let k = 9, sv = false; for (const u of r.us) { const c = E.slot.ub[u].cobK; if (c === 'sv') sv = true; else if (c != null && c < k) k = c; }   // en módulos manda la posición que menos aguanta
+    if (st.color === 'cob') { let k = 9, sv = false; for (const u of r.us) { const c = SL(u).ub[u].cobK; if (c === 'sv') sv = true; else if (c != null && c < k) k = c; }   // en módulos manda la posición que menos aguanta
       return k < 9 ? C.cob[k] : sv ? C.cobSV : r.u ? C.cobNo : null; }
     if (st.color === 'conteo') { if (!r.us.length) return null; const a = anioConteo();
       if (r.us.length === 1) { const u = r.us[0], f = E.ubic.fc[u]; return !E.ubic.m[u] ? C.conteo[4] : !f ? C.conteo[3] : +f.slice(0, 4) >= a ? C.conteo[0] : +f.slice(0, 4) === a - 1 ? C.conteo[1] : C.conteo[2]; }
@@ -703,17 +703,19 @@ export function crearMapa(E, U) {
   const colRes = (d) => d < E.P.diasCaraMin ? C.cob[0] : d < E.P.umbralBaja ? C.cob[2] : d <= E.P.umbralSobre ? C.cob[3] : AZUL_P;
   // Reabasto: categoría de una ubicación según los días que le dura lo que tiene y si el artículo tiene stock en reserva.
   function slotW(u) {   // estado del slotting del WMS de una posición de picking activa: 'si' amarrada · 'stock' sin slotting con existencia · 'vacia' sin slotting y vacía
-    const r = E.reab && E.slot && E.slot.ub[u]; if (!r || !r.pick || (E.ubic.fuera && E.ubic.fuera[u])) return null;
+    const r = E.reab && E.slot && SL(u).ub[u]; if (!r || !r.pick || (E.ubic.fuera && E.ubic.fuera[u])) return null;
     return r.reab ? 'si' : r.asig ? 'asig' : r.q > 0 ? 'stock' : 'vacia';
   }
+  // slotting de cada ubicación: el del flujo dueño de su área (su demanda) o el de la demanda total, según el selector "Demanda"
+  const SL = (u) => (E.slotDe ? E.slotDe(u) : null) || E.slot;
   function reabK(u) {
-    const r = E.slot.ub[u]; if (!r.pick) return E.agUbic.u[u] ? 'no' : null; if (!r.q) return null;
+    const r = SL(u).ub[u]; if (!r.pick) return E.agUbic.u[u] ? 'no' : null; if (!r.q) return null;
     const dp = datosPlaca(u); if (!dp || dp.hoy == null) return 'sv';
     const b = dp.hoy < E.P.diasCaraMin ? 0 : dp.hoy < DIAS_REAB[1] ? 1 : dp.hoy <= DIAS_REAB[2] ? 2 : 3;
     return b === 3 ? 'sobra' : b + (dp.res > 0 ? 'r' : 'n');
   }
   function datosPlaca(u) {
-    const S = E.slot, r = S.ub[u]; if (!r.pick || !r.q || !r.enPlano) return null;
+    const S = SL(u), r = S.ub[u]; if (!r.pick || !r.q || !r.enPlano) return null;
     let hoy = null, iH = null, hayM = false; for (const i of r.qi.keys()) { const a = S.art[i]; if (E.items[i].clase === 'M') hayM = true; if (a.media > 0 && a.diasCara != null && (hoy == null || a.diasCara < hoy)) { hoy = a.diasCara; iH = i; } }
     if (!hayM) return null;   // sin fuente de ventas
     const filas = [[N(r.q) + ' u', '#ffffff', TXT_P]];
@@ -803,7 +805,7 @@ export function crearMapa(E, U) {
     marco = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: '#000000', depthTest: false })); g.dispose();
     marco.position.set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2); marco.renderOrder = 9; G.grupo.add(marco);
     if (s.tipo === 'ubi' && s.u != null) {   // de la posición de picking a su reserva con más inventario
-      const rc = E.slot.ub[s.u], a = rc.pick && rc.cobI != null ? E.slot.art[rc.cobI] : null, cr = a && a.resU != null ? E.ubic.cod[a.resU] : null, pr = cr && parseUbic(cr), br = pr && cajaUbic(st.modelo, cr);
+      const rc = SL(s.u).ub[s.u], a = rc.pick && rc.cobI != null ? SL(s.u).art[rc.cobI] : null, cr = a && a.resU != null ? E.ubic.cod[a.resU] : null, pr = cr && parseUbic(cr), br = pr && cajaUbic(st.modelo, cr);
       if (br) { const p0 = new THREE.Vector3(...aMundo(st.modelo.origenes[area], [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2])), p1 = new THREE.Vector3(...aMundo(st.modelo.origenes[pr.area], [(br.x0 + br.x1) / 2, (br.y0 + br.y1) / 2, (br.z0 + br.z1) / 2]));
         const alto = Math.max(p0.y, p1.y) + 2 + p0.distanceTo(p1) * 0.12, curva = new THREE.QuadraticBezierCurve3(p0, new THREE.Vector3((p0.x + p1.x) / 2, alto, (p0.z + p1.z) / 2), p1);
         linRes = new THREE.Group(); linRes.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curva.getPoints(40)), new THREE.LineBasicMaterial({ color: '#7048e8', depthTest: false })));
@@ -827,15 +829,15 @@ export function crearMapa(E, U) {
   const enl = (u) => `<span class="enlace" data-cod="${esc(E.ubic.cod[u])}">${fmtCod(E.ubic.cod[u])}</span>`;
   // Cobertura de la posición, reserva con más inventario y tareas de slotting de la ubicación
   function capMax(u) {   // en unidades: la del WMS si la ubicación es por unidades; si no, la que cabe por volumen del artículo que guarda
-    const r = E.slot.ub[u], cu = E.ubic.cu && E.ubic.cu[u]; let i = -1, q = -1; for (const [j, qj] of r.qi) if (qj > q) { q = qj; i = j; }
+    const r = SL(u).ub[u], cu = E.ubic.cu && E.ubic.cu[u]; let i = -1, q = -1; for (const [j, qj] of r.qi) if (qj > q) { q = qj; i = j; }
     const it = i >= 0 ? E.items[i] : null, cajas = (x) => it && it.u_caja > 1 ? ` · ${N(Math.floor(x / it.u_caja))} cajas de ${N(it.u_caja)}` : '';
     if (cu) return `<b>${N(cu)} u</b> (WMS)${cajas(cu)}`;
-    const c = i >= 0 ? E.slot.art[i].caras.find(x => x.u === u) : null;
+    const c = i >= 0 ? SL(u).art[i].caras.find(x => x.u === u) : null;
     if (c && !c.est) return `<b>${N(c.cap)} u</b> de ${esc(it.sku)} (por volumen, ${E.P.aprovecha} % aprovechable)${cajas(c.cap)}`;
     return r.q ? 'Sin medidas del artículo o de la ubicación' : 'Depende del artículo que se guarde (vacía)';
   }
   function bloqueCob(u) {
-    const S = E.slot, r = S.ub[u]; if (!r.q || !(r.pick || r.zona === 'Reserva')) return '';
+    const S = SL(u), r = S.ub[u]; if (!r.q || !(r.pick || r.zona === 'Reserva')) return '';
     const its = [...r.qi].sort((a, b) => b[1] - a[1]).slice(0, 5), Q = U.calidad && U.calidad(), ts = Q && Q.porUbic.get(u); let h = '';
     if (r.pick) {
       h += '<h3>Cobertura de esta posición de picking</h3>' + (r.cob != null ? `<div class="decision">Llena aguanta ${cobH(r.cob)} de venta${r.cobHoy != null ? ` · con lo que tiene hoy el artículo en picking: <b>${dD(r.cobHoy)}</b>` : ''}.${r.cob < E.P.diasCaraMin ? ` <b>No llega al mínimo de ${E.P.diasCaraMin} d: hay que resurtirla ${N(S.art[r.cobI].resurt, U.nf1)} veces al día.</b>` : ''}</div>` : `<div class="nota-mini">${r.cobK === 'sv' ? 'El artículo no tiene venta en 90 días: no consume la posición.' : 'Sin dato para calcularla (sin ventas, sin volumen en el ERP o ubicación sin medidas).'}</div>`);
@@ -941,21 +943,21 @@ export function crearMapa(E, U) {
         case 'mezcla': if (ag.nSku[u] >= 4) add(u, ag.nSku[u], ag.nSku[u] >= 10 ? '10 o más referencias' : '4–9 referencias', `${N(ag.nSku[u])} artículos distintos · ${N(q)} u`); break;
         case 'clase': if (ag.uP[u] > 0) add(u, ag.uP[u], 'Pendiente de clasificación', `${N(ag.uP[u])} u de artículos sin contable`); break;
         case 'conteo': { const fc = E.ubic.fc[u]; if (q > 0 && (!fc || +fc.slice(0, 4) < anioConteo())) add(u, q, fc ? `Último conteo en ${fc.slice(0, 4)}` : 'Sin fecha de recuento', `${N(q)} u · ${fc ? 'contada el ' + fechaCorta(fc) : 'nunca registrada'}`); break; }
-        case 'zona': if (q > 0 && E.slot.ub[u].zona === 'Otra / sin zona') add(u, q, 'Stock fuera de zona de picking o reserva', `${N(q)} u · ${esc(E.meta.areas[E.ubic.ar[u]])}`); break;
+        case 'zona': if (q > 0 && SL(u).ub[u].zona === 'Otra / sin zona') add(u, q, 'Stock fuera de zona de picking o reserva', `${N(q)} u · ${esc(E.meta.areas[E.ubic.ar[u]])}`); break;
         case 'estiba': { const r = E.slot.ub[u]; if (r.pick && r.llenado != null && r.llenado < P.llenadoMin && /Estiba/.test(r.estiba)) add(u, 100 - r.llenado, 'Contenedor sobredimensionado', `${esc(r.estiba)} llena al ${N(r.llenado, U.nf1)}% · ${N(q)} u`); else if (r.llenado > 120) add(u, 1, 'Volumen a validar', `El volumen ERP de lo guardado supera ${N(r.llenado)}% de la ubicación`); break; }
-        case 'medalla': { const c = st.cal.res.get(u); if (!c || !q || !E.slot) break; const a = E.slot.ubAbc, CS = a[2][u] + a[3][u];
+        case 'medalla': { const c = st.cal.res.get(u); if (!c || !q || !E.slot) break; const a = SL(u).ubAbc, CS = a[2][u] + a[3][u];
           if (c.clase === 3 && a[0][u] > q / 2) add(u, 1e6 + a[0][u], 'A en ubicación bronce', `${N(a[0][u])} u de artículos A · ${c.motivo} · ${N(c.d)} m ${st.cal.origen === 'destello' ? 'al destello' : 'a los muelles'}`);
           else if (c.clase === 1 && CS > q / 2) add(u, CS, 'Oro ocupada por C / sin venta', `${N(CS)} u de baja o ninguna venta · liberar para un A`); break; }
-        case 'slotw': { const s = slotW(u); if (s !== 'stock' && s !== 'vacia' && s !== 'asig') break; const r = E.slot.ub[u];
+        case 'slotw': { const s = slotW(u); if (s !== 'stock' && s !== 'vacia' && s !== 'asig') break; const r = SL(u).ub[u];
           if (s === 'asig') { add(u, 5e5 + q, 'Asignada sin reabastecimiento', `Asignada en el maestro, sin máximo ni mínimo en el reabastecimiento${q ? ` · ${N(q)} u` : ' · vacía'}`); break; }
           add(u, s === 'stock' ? 1e6 + q : 0, s === 'stock' ? 'Sin asignar, con existencia' : 'Sin asignar, vacía', s === 'stock' ? `${N(q)} u de ${[...r.skus].slice(0, 3).map(i => esc(E.items[i].sku)).join(', ')}${r.skus.size > 3 ? ` y ${r.skus.size - 3} más` : ''} · el WMS no la resurte` : 'Libre para amarrar un artículo sin slotting'); break; }
         case 'reab': { const k = reabK(u); if (k !== '0r' && k !== '0n' && k !== '1r' && k !== '1n') break; const dp = datosPlaca(u), a = dp.a;
           const sinRes = k.endsWith('n'), urg = k.startsWith('0');
           add(u, (sinRes ? 2e6 : 1e6) + (urg ? 5e5 : 0) - dp.hoy * 1000, sinRes ? (urg ? 'Quiebre: sin reserva' : 'Bajo y sin reserva') : (urg ? 'Resurtir hoy' : 'Programar resurtido'),
             `Le dura ${dD(dp.hoy)} · tiene ${N(q)} u · se venden ${a ? N(a.media, U.nf1) : '—'} al día · ${a && a.resU != null ? 'bajar de ' + fmtCod(E.ubic.cod[a.resU]) + ' (' + N(a.resQ) + ' u, reserva para ' + dD(dp.res) + ')' : 'no hay stock en reserva: pedir compra o traslado'}`); break; }
-        case 'cob': { const r = E.slot.ub[u]; if (r.cob == null || r.cob >= P.diasCaraMin) break; const a = E.slot.art[r.cobI];
+        case 'cob': { const r = SL(u).ub[u]; if (r.cob == null || r.cob >= P.diasCaraMin) break; const a = SL(u).art[r.cobI];
           add(u, -r.cob, r.cob < 1 ? 'No aguanta ni 1 día' : `Aguanta menos de ${P.diasCaraMin} días`, `${esc(E.items[r.cobI].sku)} · llena aguanta ${dD(r.cob)} (caben ${N(a.capPick)} u${a.caras.length > 1 ? ' en ' + a.caras.length + ' caras' : ''}, se venden ${N(a.media, U.nf1)} al día) · hoy ${dD(a.diasCara)} · ${N(a.resurt, U.nf1)} resurtidos/día · ${a.resU == null ? 'sin stock en reserva' : 'reserva ' + fmtCod(E.ubic.cod[a.resU]) + ' con ' + N(a.resQ) + ' u'}`); break; }
-        case 'abc': { const r = E.slot.ub[u]; if (!q || !r.pick) break; const a = E.slot.ubAbc, A = a[0][u] + a[1][u], CS = a[2][u] + a[3][u];
+        case 'abc': { const r = SL(u).ub[u]; if (!q || !r.pick) break; const a = SL(u).ubAbc, A = a[0][u] + a[1][u], CS = a[2][u] + a[3][u];
           if (r.dorada && CS > q / 2) add(u, CS, 'Zona dorada con C / sin venta', `${N(CS)} u de baja o ninguna venta · liberar para un A`);
           else if (!r.dorada && a[0][u] > q / 2) add(u, 1e6 + a[0][u], 'A fuera de zona dorada', `${N(a[0][u])} u de artículos A a ${N(r.base, U.nf1)} m de altura`); break; }
         default: if (q > 0 && !E.ubic.m[u]) add(u, q, 'No definida en el maestro', `${N(q)} u`);
@@ -1267,6 +1269,8 @@ export function crearMapa(E, U) {
       instalarGuiaGemelo().primeraVez(st.bodega || 'Mi bodega');   // la primera vez, la guía para armar el layout   // los rangos de las Modulas se leen antes de interpretar los códigos
       $('#mRack').onchange = e => { st.filtros.rack = e.target.value; pintar(); encuadreGeneral(); };
       $('#mNivel').onchange = e => { st.filtros.nivel = e.target.value; pintar(); };
+      if ($('#mDemanda')) { $('#mDemanda').value = localStorage.getItem('cedi.mapaDemanda') || 'area';
+        $('#mDemanda').onchange = e => { localStorage.setItem('cedi.mapaDemanda', e.target.value); pintar(); }; }
       $('#mColor').onchange = $('#mColor').oninput = e => { if (st.color !== e.target.value) { st.color = e.target.value; pintar(); } };   // con mouse o teclado; la leyenda sigue siempre a la lista
       $('#mVista').value = st.vista;
       $('#mVista').onchange = e => { st.vista = e.target.value; localStorage.setItem('cedi.vista', st.vista); pintar(); };
