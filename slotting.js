@@ -269,12 +269,13 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   for (const l of vac.values()) l.sort(porDist); for (const l of oroCS.values()) l.sort(porDist);
 
   // ---- tareas
-  const usada = new Set(), tareas = [], capEn = (u, it) => it.vol_u > 0 ? Math.floor(ub[u].volCm3 * f / it.vol_u) : null;
+  const usada = new Set(), tareas = [], capEn = (u, it) => it.vol_u > 0 && ub[u].volCm3 > 0 ? Math.floor(ub[u].volCm3 * f / it.vol_u) : null;   // null = sin medidas: capacidad desconocida
   const lMax = Math.max(1, ...art.filter(a => a.abc === 'A').map(a => E.items[a.idx].l90 || 0));
   const peso = (it) => Math.min(9.9, 10 * Math.sqrt((it.l90 || 0) / lMax));   // dentro del mismo tipo, primero lo que más se pide
   const sirve = (u, it, o) => { const r = ub[u];
     if (usada.has(u) || med[u] > o.maxMed || med[u] < (o.minMed || 1) || familia(r.zona) !== o.fam) return false;
     if (it.peso_u >= P.pesoPesado && r.base != null && r.base > r.rodilla) return false;                    // SST: lo pesado va en piso
+    if (it.vol_u > 0 && !(r.volCm3 > 0)) return false;   // artículo medido y ubicación sin medidas: no se sabe si cabe (como antes)
     const c = capEn(u, it); return c == null ? r.volCm3 >= (o.volMin || 0) : c >= o.minCap; };
   const buscar = (lista, it, o) => { if (lista) for (const u of lista) if (sirve(u, it, o)) return u; return null; };
   // crear picking: primero en el área de la reserva; si ahí no hay (p. ej. la reserva está en un área de otro flujo), en las demás áreas con picking vacío
@@ -298,8 +299,8 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     if (dest == null) { dest = buscar(oroCS.get(ar), it, { maxMed: 1, minCap: cara.q, fam, volMin }); swap = dest != null; }
     if (dest == null && mejor === 3) { dest = buscar(vac.get(ar), it, { maxMed: 2, minCap: cara.q, fam, volMin }); if (dest != null) nota = 'No hay oro disponible en el área: sube a plata.'; }
     if (dest == null) nota = 'No hay ubicación oro vacía ni para intercambiar en el área ' + ar + ' donde quepa: primero liberar una oro.';
-    const cD = dest != null ? (capEn(dest, it) ?? cara.cap) : null;
-    hecho.set(a.idx, nueva('A_ORO', 88, a, { de: cara.u, a: dest, swap, q: cara.q, nota, ...(dest != null ? conCambio(a, cara, cD) : {}) }));
+    const cE = dest != null ? capEn(dest, it) : null, cD = dest != null ? (cE ?? cara.cap) : null;
+    hecho.set(a.idx, nueva('A_ORO', 88, a, { de: cara.u, a: dest, swap, q: cara.q, nota, capEst: dest != null && cE == null, ...(dest != null ? conCambio(a, cara, cD) : {}) }));
   }
   // 2) A / B cuya posición llena no aguanta el mínimo → ubicación vacía más grande, sin perder medalla
   for (const a of AB) {
@@ -312,8 +313,8 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
       let dest = buscar(vac.get(ar), it, { maxMed: mAct, minCap: need, fam }), nota = '';
       if (dest == null) { dest = buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam }); if (dest != null) nota = 'La ubicación vacía que aguanta el mínimo tiene peor medalla: valore abrir otra cara en su lugar.'; }
       if (dest == null) nota = 'No hay ubicación vacía en el área ' + ar + ' con capacidad para ' + minD + ' días: abrir otra cara de picking o programar ' + a.resurt.toFixed(1) + ' resurtidos al día.';
-      const cD = dest != null ? capEn(dest, it) : null;
-      hecho.set(a.idx, nueva('AMPLIAR', base, a, { de: cara.u, a: dest, q: cara.q, nota, ...(dest != null ? conCambio(a, cara, cD) : {}) }));
+      const cE = dest != null ? capEn(dest, it) : null, cD = dest != null ? (cE ?? cara.cap) : null;
+      hecho.set(a.idx, nueva('AMPLIAR', base, a, { de: cara.u, a: dest, q: cara.q, nota, capEst: dest != null && cE == null, ...(dest != null ? conCambio(a, cara, cD) : {}) }));
     } else hecho.set(a.idx, nueva('AMPLIAR', base, a, { de: cara.u, q: cara.q, nota: 'El artículo no tiene volumen en el ERP: la capacidad se tomó como lo que hay hoy. Medir el artículo o validar en piso.' }));
   }
   // 3) Resurtir hoy: stock de picking bajo el mínimo y hay reserva (se baja de la reserva con más inventario)
@@ -332,14 +333,14 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     if ((W ? a.caras.length : a.qPick > 0) || !(qSrc > 0) || src == null) continue; const it = E.items[a.idx], ar = area[src], need = Math.max(1, Math.ceil((a.media || 0) * minD));
     // (no en ubicaciones especiales fuera del formato: desurtido, PTL, ajustes)
     // primero amarrar donde ya está: si tiene existencia en una posición de picking que nadie tiene amarrada, se crea ahí la regla (cero movimientos)
-    if (W && a.fueraU != null && !ub[a.fueraU].reab && !ub[a.fueraU].reabAgot && !usada.has(a.fueraU) && areaDeCod(E.ubic.cod[a.fueraU]) !== 'Otras') { const u = a.fueraU, mE = med[u] || 0, meta = a.abc === 'A' ? 1 : a.abc === 'B' ? 2 : 3, cD = capEn(u, it);
+    if (W && a.fueraU != null && !ub[a.fueraU].reab && !ub[a.fueraU].reabAgot && !usada.has(a.fueraU) && areaDeCod(E.ubic.cod[a.fueraU]) !== 'Otras') { const u = a.fueraU, mE = med[u] || 0, meta = a.abc === 'A' ? 1 : a.abc === 'B' ? 2 : 3, cE = capEn(u, it), cD = cE == null ? null : Math.max(a.fueraQ, cE);   // nunca menos de lo que ya tiene guardado
       nueva('AMARRAR', (a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45) + 2, a, { de: u, a: u, q: a.fueraQ, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
         nota: !mE ? 'Posición fuera del plano: validar en piso.' : mE > meta ? `Queda en ${NOM_MED[mE].toLowerCase()}: después, al ordenar, llevarlo a ${meta === 1 ? 'oro' : 'plata u oro'}.` : '' });
       if (a.abc === 'C') amarradosC.add(a.idx); continue; }
     if (a.abc === 'C' && !a.nuevo) continue;   // C con venta: solo amarrar donde está; bajarlo de la reserva lo decide la regla de C (paso 4b)
     const dest = buscarEn(ar, it, a.abc === 'C' ? { maxMed: 3, minMed: 3, minCap: need, fam: 'P' } : { maxMed: a.abc === 'A' ? 1 : 2, minCap: need, fam: 'P' }) ?? buscarEn(ar, it, { maxMed: 3, minCap: need, fam: 'P' }) ?? buscarEn(ar, it, { maxMed: 3, minCap: 1, fam: 'P' });
-    const cD = dest != null ? (capEn(dest, it) ?? qSrc) : null, q = dest != null ? Math.min(qSrc, cD) : null;
-    nueva('ASIGNAR', a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45, a, { de: src, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
+    const cE = dest != null ? capEn(dest, it) : null, cD = dest != null ? (cE ?? qSrc) : null, q = dest != null ? Math.min(qSrc, cD) : null;
+    nueva('ASIGNAR', a.abc === 'A' ? 86 : a.abc === 'B' ? 68 : 45, a, { de: src, a: dest, q, medAntes: 0, capEst: dest != null && cE == null, capDesp: cD, cobDesp: cD != null && a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null,
       nota: (a.nuevo ? `Artículo nuevo: se ubica como ${a.abc} según la regla de nuevos. ` : '') + (dest == null ? 'No hay ubicación de picking vacía en ' + ([...vac.keys()].join(', ') ? 'las áreas del flujo (' + [...vac.keys()].join(', ') + ')' : 'el flujo') + '.' : '') });
   }
   // 4b) C que se venden y solo están en reserva: posición de picking si queda espacio (bronce primero), de más a menos vendidos
@@ -352,8 +353,8 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     const it = E.items[a.idx], ar = area[a.resU], need = Math.max(1, Math.ceil((a.media || 0) * minD));
     const dest = buscarEn(ar, it, { maxMed: 3, minMed: 3, minCap: need, fam: 'P' }) ?? buscarEn(ar, it, { maxMed: 3, minCap: need, fam: 'P' }) ?? buscarEn(ar, it, { maxMed: 3, minCap: 1, fam: 'P' });
     if (dest == null) continue;   // sin espacio: queda para la bajada preventiva
-    const cD = capEn(dest, it) ?? a.resQ, q = Math.min(a.resQ, cD);
-    nueva('ASIGNAR', 40, a, { de: a.resU, a: dest, q, medAntes: 0, capDesp: cD, cobDesp: a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null, nota: 'Artículo C con venta: había espacio de picking.' });
+    const cE = capEn(dest, it), cD = cE ?? a.resQ, q = Math.min(a.resQ, cD);
+    nueva('ASIGNAR', 40, a, { de: a.resU, a: dest, q, medAntes: 0, capEst: cE == null, capDesp: cD, cobDesp: a.media > 0 ? cD / a.media : null, resDesp: cD && a.media > 0 ? a.media / cD : null, nota: 'Artículo C con venta: había espacio de picking.' });
   }
   // 5) A con picking por agotarse y sin reserva
   for (const a of AB) { if (a.abc !== 'A' || a.diasCara == null || a.diasCara >= minD || a.resQ > 0 || !a.caras.length) continue;

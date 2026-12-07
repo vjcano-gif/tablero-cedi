@@ -422,6 +422,8 @@ export function calidad() {
   if (!E.calidad || E.calidad.cal !== cal || E.calidad.slot !== E.slot) { E.calidad = calidadSlotting(E, E.slot, (u) => cal.res.get(u), E.P); E.calidad.cal = cal; E.calidad.slot = E.slot; }
   return E.calidad;
 }
+// destino de una tarea que, aun lleno, no aguanta la cobertura mínima (cupo solo lo que tiene hoy, o un intercambio)
+const noAguanta = (t) => t.a != null && ['A_ORO', 'AMPLIAR', 'ASIGNAR', 'AMARRAR'].includes(t.tipo) && !t.capEst && t.cobDesp != null && t.cobDesp < E.P.diasCaraMin;   // capEst: sin medidas no se sabe si aguanta
 function fraseTarea(t, html = true) {   // la instrucción + avisos del maestro de ubicaciones sobre las posiciones que toca
   const U = html ? enlU : fmtU, ub = E.ubic, av = [], crea = ['AMARRAR', 'ASIGNAR', 'A_ORO', 'AMPLIAR'].includes(t.tipo);
   const tieneRegla = (u, i) => !!E.reab && E.reab.u.some((x, k) => x === u && E.reab.i[k] === i);
@@ -431,6 +433,7 @@ function fraseTarea(t, html = true) {   // la instrucción + avisos del maestro 
   for (const u of new Set([t.de, t.a].filter(x => x != null))) {
     if (ub.pe && ub.pe[u]) av.push(`${U(u)} tiene un movimiento pendiente en el WMS: verificar antes de mover.`);
     if (ub.cp && ub.cp[u]) av.push(`${U(u)} tiene un conteo pendiente: contarla antes de mover.`); }
+  if (noAguanta(t)) av.push(`${html ? '<b class="sf">' : ''}Ojo: ${t.capDesp > 0 ? `llena, ${U(t.a)} aguanta ${N(t.cobDesp, nf1)} días (${N(t.capDesp)} u), menos del mínimo de ${E.P.diasCaraMin}: habrá que resurtirla más seguido o buscarle una más grande.` : `según el volumen del artículo en el ERP no cabe ni una unidad en ${U(t.a)}: verificar las medidas del artículo y de la ubicación antes de mover.`}${html ? '</b>' : ''}`);
   const extra = av.filter(Boolean); return fraseBase(t, html) + (extra.length ? ' ' + extra.join(' ') : '');
 }
 function fraseBase(t, html = true) {
@@ -800,13 +803,16 @@ async function vSlotting() {
   ${tarjetaResumen(I, Cap, c, Ah, Q)}
   ${tarjetaMedallas(T)}
   <h2 class="separador">2 · ¿Qué hay que hacer?</h2>
+  <div class="tarjeta"><b>¿Cuántos días debe aguantar cada posición de picking?</b> <span class="nota-mini">Con la cobertura mínima las tareas buscan un destino donde quepan esos días de venta; si no hay, lo dicen en la tarea. Al cambiar un valor, «Recalcular» rehace las tareas y el plan por olas.</span>
+    <div class="filtros" style="margin-top:6px">${num('diasCaraMin', 'Cobertura mínima (días)', 1)}${num('diasCaraMax', 'Cobertura máxima (días)', 5)}${num('aprovecha', 'Volumen aprovechable (%)', 5)}${num('capResurt', 'Resurtidos que alcanzo a hacer al día', 10)}${num('velPick', 'Velocidad caminando (m/s)', 0.1)}${num('minResurt', 'Minutos por resurtido', 1)}<button id="sqAplicar">Recalcular</button></div></div>
   <div class="tarjeta"><button id="sqPlanOlas">Descargar plan por olas (Excel)</button> <span class="nota-mini">Para entregar al equipo: surtir → reglas en el WMS → crear picking → ordenar, con ${E.paqFlujos ? 'todos los flujos' : 'todas las áreas'} y los datos cargados hoy, con columnas “Hecho” y “Observación”.</span></div>
   <div class="tarjeta"><h2>Tareas: qué mover, de dónde y a dónde</h2>
     <div class="kpis mini">${Object.entries(TAREAS).map(([t, [nom, por]]) => `<div class="kpi clic ${F.tipos.includes(t) ? 'sel' : ''}" data-tt="${t}" title="${esc(por)}"><span class="t">${nom}</span><span class="v">${N(Q.porTipo[t])}</span></div>`).join('')}</div>
     <div class="filtros"><span class="nota-mini" style="align-self:center">Tareas: clic en una o varias tarjetas de arriba para combinarlas</span><button id="sqTodas">Todas las tareas (${N(Q.tareas.length)})</button>
       <label>Área<select id="sqArea"><option value="">Todas</option>${Q.porArea.map(g => `<option value="${esc(g.area)}">${esc(nomA(g.area))}</option>`).join('')}</select></label>
       <label>Tipo de zona<select id="sqZona"><option value="">Todas</option>${Q.porZona.map(g => `<option>${esc(g.zona)}</option>`).join('')}</select></label>
-      <label>Buscar<input id="sqTexto" type="search" placeholder="Artículo, descripción o ubicación"></label></div>
+      <label>Buscar<input id="sqTexto" type="search" placeholder="Artículo, descripción o ubicación"></label>
+      <label style="align-self:center"><input type="checkbox" id="sqCorto" style="width:auto"${F.corto ? ' checked' : ''}> Solo destinos que no aguantan ${E.P.diasCaraMin} días (${N(Q.tareas.filter(noAguanta).length)})</label></div>
     <div id="sqTabla"></div>
     <details><summary>¿Cómo se elige el destino?</summary><div class="nota-mini">El destino es la ubicación vacía más cercana ${E.mapa.st.cal && E.mapa.st.cal.origen === 'destello' ? 'a la zona de destelle' : 'a los muelles'}, en la misma área, donde el artículo cabe (lo pesado no sube; una Modula solo se cambia por otra bandeja de Modula). Cada destino se propone una sola vez. No se revisa el tipo de acceso ni la familia del área: valide en piso antes de mover.</div></details></div>
     <h2 class="separador">3 · ¿Qué artículo va dónde?</h2>
@@ -819,7 +825,7 @@ async function vSlotting() {
     <div class="nota-mini">Meta: <b>las ubicaciones oro con los artículos A</b> (los que más líneas de pedido generan) y <b>cada posición de picking con tamaño para aguantar al menos ${P.diasCaraMin} días</b> de venta sin resurtir.
     <b>Cobertura de la posición</b> = unidades que caben (volumen de la ubicación × ${P.aprovecha} % ÷ volumen unitario del ERP; nunca menos de lo que ya tiene guardado) ÷ venta diaria de 90 d. Si el artículo tiene varias caras, se suman.
     Existencias al ${fechaCorta(m.wms.corte)} · ventas al ${fechaCorta(m.ventas.corte)}. Las medallas salen del plano del Gemelo 3D (cercanía ${E.mapa.st.cal && E.mapa.st.cal.origen === 'destello' ? 'a la zona de destelle' : 'a los muelles'} y ergonomía, cada área por separado).</div>
-    <div class="filtros" style="margin-top:8px">${num('diasCaraMin', 'Cobertura mínima (días)', 1)}${num('diasCaraMax', 'Cobertura máxima (días)', 5)}${num('aprovecha', 'Volumen aprovechable (%)', 5)}${num('capResurt', 'Resurtidos que alcanzo a hacer al día', 10)}${num('velPick', 'Velocidad caminando (m/s)', 0.1)}${num('minResurt', 'Minutos por resurtido', 1)}<button id="sqAplicar">Recalcular</button></div></div>
+    <div class="nota-mini" style="margin-top:6px">Los días de cobertura, el volumen aprovechable y los demás supuestos se ajustan arriba, en el paso 2.</div></div>
   <div class="kpis">
     <div class="kpi ${T.medalla === 1 ? 'verde' : T.medalla === 2 ? 'gris' : 'ambar'}"><span class="t">Calidad del slotting · CEDI</span><span class="v">${N(T.score)} / 100 ${medH(T.medalla)}</span><span class="s">50 % A en oro (plata vale la mitad) · 25 % oro sin C ni sin venta · 25 % posiciones de A y B que aguantan el mínimo</span></div>
     <div class="kpi verde"><span class="t">Líneas de artículos A que salen de oro</span><span class="v">${pct(T.lAm[1], T.lA)}</span><span class="s">plata ${pct(T.lAm[2], T.lA)} · bronce o sin calificar ${pct(T.lAm[3] + T.lAm[0], T.lA)} · B y C en la tabla de abajo</span></div>
@@ -853,7 +859,7 @@ async function vSlotting() {
   $('#sqVer').value = F.ver; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; $('#sqTexto').value = F.texto;
   const pintar = () => {
     const tx = F.texto.trim().toLowerCase(), cod = (u) => u == null ? '' : E.ubic.cod[u].toLowerCase();
-    const L = Q.tareas.filter(t => (!F.tipos.length || F.tipos.includes(t.tipo)) && (!F.area || t.area === F.area) && (!F.zona || t.zona === F.zona) && (!tx || E.items[t.i].buscable.includes(tx) || cod(t.de).includes(tx) || cod(t.a).includes(tx)));
+    const L = Q.tareas.filter(t => (!F.tipos.length || F.tipos.includes(t.tipo)) && (!F.area || t.area === F.area) && (!F.zona || t.zona === F.zona) && (!F.corto || noAguanta(t)) && (!tx || E.items[t.i].buscable.includes(tx) || cod(t.de).includes(tx) || cod(t.a).includes(tx)));
     const vis = L.slice(0, F.lim);
     $('#sqTabla').innerHTML = `<div class="envoltura-tabla" style="max-height:70vh"><table class="tabla compacta"><thead><tr><th class="num">#</th><th>Tarea</th><th>Artículo</th><th class="num">Líneas 90 d</th><th class="num">Venta / día</th><th>Qué hacer</th><th class="num">Posición llena aguanta</th><th class="num">Queda en</th><th class="num">Resurtidos / día</th><th>Reserva con más inventario</th></tr></thead><tbody>
       ${vis.map(t => { const it = E.items[t.i]; return `<tr class="clic" data-i="${t.i}"><td class="num">${t.n}</td><td><span class="etq t${t.tipo}">${TAREAS[t.tipo][0]}</span></td><td><b>${esc(it.sku)}</b> <span class="etq abc${t.abc}">${t.abc === 'S' ? 'Sin venta' : t.abc}</span><br><span class="nota-mini">${esc((it.desc || '').slice(0, 46))}</span></td><td class="num">${N(t.l90)}</td><td class="num">${t.media > 0 ? N(t.media, nf1) : '—'}</td>
@@ -868,6 +874,7 @@ async function vSlotting() {
   const cambio = () => { F.lim = 100; pintar(); };
   $('#sqVer').onchange = e => { F.ver = e.target.value; vSlotting(); };
   $('#sqTodas').onclick = () => { F.tipos = []; cambio(); }; $('#sqArea').onchange = e => { F.area = e.target.value; cambio(); }; $('#sqZona').onchange = e => { F.zona = e.target.value; cambio(); };
+  $('#sqCorto').onchange = e => { F.corto = e.target.checked; cambio(); };
   $('#sqTexto').oninput = e => { F.texto = e.target.value; clearTimeout(vSlotting.t2); vSlotting.t2 = setTimeout(cambio, 200); };
   v.querySelectorAll('[data-tt]').forEach(el => el.onclick = () => { const k = el.dataset.tt; F.tipos = F.tipos.includes(k) ? F.tipos.filter(x => x !== k) : [...F.tipos, k]; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   v.querySelectorAll('tr[data-ga].clic').forEach(el => el.onclick = () => { F.area = el.dataset.ga === 'Todas' ? '' : el.dataset.ga; F.zona = el.dataset.gz === 'Todas' ? '' : el.dataset.gz; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
