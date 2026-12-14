@@ -68,7 +68,7 @@ export function mover(obs, x, z, dx, dz, y = 0) {
 }
 
 // Personajes del recorrido. Todos exponen las mismas articulaciones (userData: cuerpo, pi, pd, bi, bd) para compartir la animación.
-export const PERSONAJES = { operario: 'Operario', kart: 'Operario con carro de picking', estibador_pie: 'Estibador a pie', estibador_bordo: 'Estibador hombre a bordo', montacargas: 'Montacargas', stockpicker: 'Stock picker (plataforma que sube)', moto: 'Moto', policia: 'Policía', perro: 'Perro salchicha blue merle', gato: 'Gato', halcon: 'Halcón (vuela)' };
+export const PERSONAJES = { operario: 'Operario', kart: 'Operario con carro de picking', estibador_pie: 'Estibador a pie', estibador_bordo: 'Estibador hombre a bordo', apilador: 'Apilador eléctrico', montacargas: 'Montacargas', stockpicker: 'Stock picker (plataforma que sube)', moto: 'Moto', policia: 'Policía', perro: 'Perro salchicha blue merle', gato: 'Gato', halcon: 'Halcón (vuela)' };
 export function crearPersonaje(THREE, tipo) {
   if (VEHICULOS[tipo]) return VEHICULOS[tipo](THREE);
   if (tipo === 'perro') return cuadrupedo(THREE, { alto: 0.25, largo: 0.66, grosor: 0.1, pelo: '#8794a3', pelo2: '#c9925c', hocico: 0.17, orejas: 'caidas', oreja: '#3a424d', manchas: '#2c333d', cola: 0.3, ojos: 0.34 });   // salchicha blue merle: largo y bajito, gris azulado con manchas oscuras y fuego en pecho, hocico y patas
@@ -93,6 +93,19 @@ function piezas(THREE) {
   return { mat, caja, rueda, nulas, estiba, conductor };
 }
 const VEHICULOS = {
+  apilador(THREE) {
+    const g=VEHICULOS.estibador_pie(THREE), u=g.userData, {caja}=piezas(THREE);
+    const horq=new THREE.Group(), mastil=[];
+    g.add(horq); g.updateMatrixWorld(true); horq.attach(u.carga);
+    for(const lado of [-1,1]) {
+      caja(g,.075,2.04,.09,'#23343c',lado*.36,1.09,.99);
+      mastil.push(caja(g,.052,1,.055,'#9da8ac',lado*.30,.5,1.04));
+      caja(horq,.14,.04,1.1,'#48555c',lado*.27,.13,1.61);
+    }
+    caja(g,.78,.08,.1,'#23343c',0,2.1,.99);
+    caja(horq,.8,.37,.05,'#e59119',0,.38,1.04);
+    Object.assign(u,{horq,mastil,sube:3,cam:5.8}); return g;
+  },
   montacargas(THREE) { const { caja, rueda, nulas, estiba, conductor } = piezas(THREE), g = new THREE.Group(), cuerpo = new THREE.Group(), ruedas = []; g.add(cuerpo); const A = '#f2b705', N = '#2b2f33', horq = new THREE.Group(), carga = new THREE.Group(), mastil = []; cuerpo.add(horq); horq.add(carga);
     caja(cuerpo, 1.1, 0.55, 1.75, A, 0, 0.55, -0.1); caja(cuerpo, 1.12, 0.75, 0.55, N, 0, 0.72, -0.82); caja(cuerpo, 0.6, 0.12, 0.5, N, 0, 0.9, -0.2);          // chasis, contrapeso, asiento
     for (const sx of [-1, 1]) { caja(cuerpo, 0.06, 1.35, 0.06, N, sx * 0.5, 1.5, 0.55); caja(cuerpo, 0.06, 1.35, 0.06, N, sx * 0.5, 1.5, -0.7);               // techo de protección
@@ -221,10 +234,10 @@ export function crearOperario(THREE, est = {}) {
   return g;
 }
 
-const EQUIPOS = ['kart', 'estibador_pie', 'estibador_bordo', 'montacargas', 'stockpicker'];   // a estos se sube y se baja con E
+const EQUIPOS = ['apilador', 'kart', 'estibador_pie', 'estibador_bordo', 'montacargas', 'stockpicker'];   // a estos se sube y se baja con E
 const RITMOS = [0.5, 1, 1.5, 2, 3, 4];   // multiplicador de la velocidad de caminar (teclas 1 a 6)
 
-export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, modelo, alSalir, rotular, seleccionar, inicio, personaje = 'operario', equipos = [], lleva, guia, alCuadro, alCambiarEquipo }) {
+export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, modelo, alSalir, rotular, seleccionar, inicio, personaje = 'operario', equipos = [], lleva, guia, alCuadro, trafico, alCambiarEquipo }) {
   const obs = obstaculos(modelo), op = new THREE.Group(), teclas = new Set(); let fig = null, AO = ALTO_OJOS, alt = 0, elev = 0, man = null, tipoAct = 'operario';
   const liberar = (o) => o.traverse(n => { n.geometry?.dispose(); n.material?.dispose(); });
   // el personaje se puede cambiar durante el recorrido
@@ -270,7 +283,7 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   const faro = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 14, 12), new THREE.MeshBasicMaterial({ color: '#00a3e0', transparent: true, opacity: 0.3, depthWrite: false })); faro.visible = false;
   let campo = null, kGuia = '', tGuia = 0, mGuia = -1, gPos = null, gTxt = ''; const rutaPts = [], MR = new THREE.Matrix4();
   // mapa pequeño: racks en gris, túneles en verde, equipos en naranja, ruta en azul, uno mismo en rojo
-  const izq = document.createElement('div'); izq.className = 'hud-izq'; const mini = document.createElement('canvas'); mini.className = 'hud-mini'; const esc = 190 / (Math.max(R.nx, R.nz) * R.P); mini.width = Math.ceil(R.nx * R.P * esc); mini.height = Math.ceil(R.nz * R.P * esc); mini.title = 'Mapa (tecla M)';
+  const izq = document.createElement('div'); izq.className = 'hud-izq'; const mini = document.createElement('canvas'); mini.className = 'hud-mini'; const esc = 190 / (Math.max(R.nx, R.nz) * R.P); mini.width = Math.ceil(R.nx * R.P * esc); mini.height = Math.ceil(R.nz * R.P * esc); mini.title = 'Mapa (M) · Verde: tráfico simulado · Naranja: equipos disponibles · Rojo: tú';
   const fondoMini = document.createElement('canvas'); fondoMini.width = mini.width; fondoMini.height = mini.height;
   { const c = fondoMini.getContext('2d'), rect = (b, col) => { c.fillStyle = col; c.fillRect((b.x0 - R.x0) * esc, (b.z0 - R.z0) * esc, Math.max(1, (b.x1 - b.x0) * esc), Math.max(1, (b.z1 - b.z0) * esc)); };
     c.fillStyle = '#ffffffe0'; c.fillRect(0, 0, mini.width, mini.height); for (const b of obs.cajas) if (!b.arriba) rect(b, b.tipo ? '#3a4750' : '#8d99a5'); for (const b of obs.tuneles) rect(b, '#19b36b'); }
@@ -278,6 +291,10 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
     c.fillStyle = '#00a3e0'; for (let k = 0; k < rutaPts.length; k += 2) c.fillRect(X(rutaPts[k]) - 1, Z(rutaPts[k + 1]) - 1, 2, 2);
     if (gPos) { c.beginPath(); c.arc(X(gPos.x), Z(gPos.z), 4, 0, 7); c.fill(); }
     c.fillStyle = '#f08c00'; for (const q of parq) c.fillRect(X(q.x) - 2.5, Z(q.z) - 2.5, 5, 5);
+    c.fillStyle='#087e73';
+    for (const q of trafico?.()?.flota || []) if (q.fig.visible) {
+      const p=q.fig.position; c.beginPath(); c.arc(X(p.x),Z(p.z),3,0,7); c.fill();
+    }
     c.translate(X(x), Z(z)); c.rotate(-yaw); c.fillStyle = '#d6261f'; c.beginPath(); c.moveTo(0, 7); c.lineTo(-4.5, -4); c.lineTo(4.5, -4); c.fill(); };
   // marcas verdes en el piso donde hay túnel
   const marcas = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#19b36b', transparent: true, opacity: 0.55, depthWrite: false }), Math.max(1, obs.tuneles.length));
@@ -288,11 +305,61 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   else [x, z] = puntoLibre(obs, controls.target.x, controls.target.z);
   { const v = camera.position.clone().sub(controls.target); yaw = Math.atan2(-v.x, -v.z); }
 
+  // Control táctil independiente de la mirada: un dedo dirige, el otro mueve la cámara.
+  const barra = hud.querySelector('.hud-barra');
+  barra.style.flexWrap = 'wrap'; barra.style.justifyContent = 'center';
+  hud.style.width = 'min(460px,96%)';
+  const boton = (texto, fn) => {
+    const b = document.createElement('button'); b.type='button'; b.textContent=texto;
+    b.onclick = () => { fn(); b.blur(); };
+    barra.insertBefore(b,hud.querySelector('.hud-ayuda-btn')); return b;
+  };
+  function cambiarVista() { primera=!primera; op.visible=!primera; }
+  boton('Vista', cambiarVista);
+  boton('Centrar', () => { pitch=-.12; dist=op.userData.cam || 3.2; primera=false; op.visible=true; });
+  boton('Mapa', () => { mini.hidden=!mini.hidden; });
+  const tactil = navigator.maxTouchPoints>0;
+  const pad = document.createElement('div'), pomo = document.createElement('div');
+  let dedo=null, mirada=null, lateral=0, avance=0, camDist=dist;
+  const canvas = renderer.domElement;
+  const moverPad = e => {
+    if (e.pointerId!==dedo) return;
+    const b=pad.getBoundingClientRect(), dx=e.clientX-b.left-b.width/2, dz=e.clientY-b.top-b.height/2;
+    const escala=Math.max(34,Math.hypot(dx,dz));
+    lateral=dx/escala; avance=-dz/escala;
+    pomo.style.transform='translate('+lateral*34+'px,'+(-avance*34)+'px)';
+  };
+  const soltarPad = () => { dedo=null; lateral=avance=0; pomo.style.transform=''; };
+  const reposo = () => { teclas.clear(); soltarPad(); mirada=null; };
+  const mirar = e => {
+    if (e.pointerId!==mirada?.id) return;
+    yaw-=(e.clientX-mirada.x)*.006;
+    pitch=Math.max(-1.2,Math.min(.9,pitch-(e.clientY-mirada.y)*.005));
+    mirada.x=e.clientX; mirada.y=e.clientY;
+  };
+  const tocar = e => {
+    if (e.pointerType!=='touch' || mirada) return;
+    mirada={id:e.pointerId,x:e.clientX,y:e.clientY}; canvas.setPointerCapture(e.pointerId);
+  };
+  const soltarMirada = e => { if(e.pointerId===mirada?.id) mirada=null; };
+  if (tactil) {
+    pad.style.cssText='position:absolute;bottom:94px;left:16px;width:106px;height:106px;z-index:6;border-radius:50%;background:#10394da6;border:2px solid #ffffff99;touch-action:none;user-select:none';
+    pomo.style.cssText='position:absolute;left:33px;top:33px;width:36px;height:36px;border-radius:50%;background:#fff;box-shadow:0 2px 6px #0006';
+    pad.append(pomo); pad.onpointerdown=e=>{ dedo=e.pointerId; pad.setPointerCapture(dedo); moverPad(e); };
+    pad.onpointermove=moverPad; pad.onlostpointercapture=soltarPad;
+    boton('Escanear', elegir); boton('Equipo', subirBajar);
+    for (const [label,key] of [['Subir ↑','Space'],['Bajar ↓','KeyC']]) {
+      const b=boton(label,()=>{}); b.style.touchAction='none';
+      b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);teclas.add(key);};
+      b.onlostpointercapture=()=>teclas.delete(key);
+    }
+    ayuda.insertAdjacentHTML('afterbegin','<span>Palanca para avanzar · desliza el fondo para mirar</span>');
+  }
   const onKey = (e) => {
     if (!activo) return;
     if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;   // se está digitando en la terminal del laboratorio
     if (e.type === 'keydown' && e.key === 'Escape' && document.pointerLockElement !== renderer.domElement) { salir(); return; }
-    if (e.type === 'keydown' && (e.key === 'v' || e.key === 'V')) { primera = !primera; op.visible = !primera; }
+    if (e.type === 'keydown' && !e.repeat && e.code === 'KeyV') cambiarVista();
     if (/^Digit[1-6]$/.test(e.code) || ['KeyF', 'KeyV', 'KeyE', 'KeyH', 'KeyM'].includes(e.code)) { e.preventDefault(); e.stopPropagation(); }
     if (e.type === 'keydown' && !e.repeat) { if (e.code === 'KeyE') subirBajar(); else if (e.code === 'KeyH') verAyuda(ayuda.hidden); else if (e.code === 'KeyM') mini.hidden = !mini.hidden; }
     if (e.type === 'keydown' && /^Digit[1-6]$/.test(e.code)) fijarRitmo(+e.code.slice(5) - 1);
@@ -307,7 +374,7 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   function zoom(d) { if (primera && d > 0) { primera = false; op.visible = true; dist = 1.2; return; }
     dist = Math.max(1.2, Math.min(25, dist + d)); if (d < 0 && dist <= 1.2) { primera = true; op.visible = false; } }
   const onWheel = (e) => { if (!activo) return; e.preventDefault(); e.stopPropagation(); zoom(Math.sign(e.deltaY) * Math.max(0.4, dist * 0.15)); };
-  const onClick = () => { if (!activo) return; if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.(); else elegir(); };
+  const onClick = e => { if (!activo || e.pointerType==='touch' || e.sourceCapabilities?.firesTouchEvents) return; if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.(); else elegir(); };
 
   // escáner: rayo rojo de la TRF a la etiqueta leída, raya roja sobre la etiqueta y pitido
   const haz = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#ff1a1a', transparent: true, opacity: 0.85 })), marca = new THREE.Sprite(new THREE.SpriteMaterial({ color: '#ff1a1a', depthTest: false }));
@@ -318,19 +385,36 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   function cuadro(t) {
     if (!activo) return;
     const dt = Math.min(0.05, (t - (t0 || t)) / 1000); t0 = t;
-    const f = (teclas.has('KeyW') || teclas.has('ArrowUp') ? 1 : 0) - (teclas.has('KeyS') || teclas.has('ArrowDown') ? 1 : 0);
-    const l = (teclas.has('KeyD') ? 1 : 0) - (teclas.has('KeyA') ? 1 : 0);
+    const f = avance + (teclas.has('KeyW') || teclas.has('ArrowUp') ? 1 : 0) - (teclas.has('KeyS') || teclas.has('ArrowDown') ? 1 : 0);
+    const l = lateral + (teclas.has('KeyD') ? 1 : 0) - (teclas.has('KeyA') ? 1 : 0);
     const giro = (teclas.has('ArrowLeft') ? 1 : 0) - (teclas.has('ArrowRight') ? 1 : 0);
     yaw += giro * 1.8 * dt;
     retic.classList.toggle('activa', document.pointerLockElement === renderer.domElement);
     const U0 = op.userData, v = (teclas.has('ShiftLeft') || teclas.has('ShiftRight') ? VEL_CORRER : VEL) * RITMOS[ritmo] * (U0.vel || 1) * (elev > 0.5 ? 0.35 : 1) * dt, sy = Math.sin(yaw), cy = Math.cos(yaw);
-    const dx = (f * sy + l * -cy) * v, dz = (f * cy + l * sy) * v, anda = !man && (f !== 0 || l !== 0);   // durante la maniobra de horquillas el equipo está quieto
+    const paso = v / Math.max(1,Math.hypot(f,l)), antesX=x, antesZ=z;
+    const dx = (f * sy + l * -cy) * paso, dz = (f * cy + l * sy) * paso, anda = !man && (f !== 0 || l !== 0);   // durante la maniobra de horquillas el equipo está quieto
     if (U0.vuela) {   // el halcón sube con Espacio y baja con C; en el aire solo lo frenan los racks si vuela más bajo que ellos
       alt = Math.max(0, Math.min(45, alt + ((teclas.has('Space') ? 1 : 0) - (teclas.has('KeyC') ? 1 : 0)) * 4 * RITMOS[ritmo] * dt));
       if (alt > 0.05) { const nx = x + dx, nz = z + dz; if (anda && (alt > 13.5 || !obs.choca(nx, nz, false))) { x = nx; z = nz; } if (alt < 13.5 && obs.choca(x, z, false)) alt = 13.5; y = alt; arriba = false; enEscalera = false; }
       else { if (y > 0.05) { y = 0; [x, z] = puntoLibre(obs, x, z); } if (anda) [x, z, y, arriba, enEscalera] = mover(obs, x, z, dx, dz, y); }
     } else if (anda) [x, z, y, arriba, enEscalera] = mover(obs, x, z, dx, dz, y);
-    fase = anda ? fase + v * 3.2 : fase * 0.85;
+    // El peatón puede rodear un equipo detenido y salir si apareció muy cerca.
+    if (anda && !arriba && y===0 && !U0.vuela) {
+      for (const q of trafico?.()?.flota || []) {
+        if (!q.fig.visible) continue;
+        const {r,fig}=q;
+        const distancia=(px,pz)=>{
+          const ax=px-fig.position.x, az=pz-fig.position.z;
+          const a=ax*r.dx+az*r.dz, lado=Math.abs(ax*r.dz-az*r.dx);
+          const atras=q.u.vehiculo?1.15:.38, frente=q.u.palet||q.u.plataforma?2.2:1.15;
+          return Math.max(-a-atras,a-frente,lado-(q.u.vehiculo ? .63 : .5));
+        };
+        const d=distancia(x,z);
+        if(d<RADIO && d<distancia(antesX,antesZ)) { x=antesX; z=antesZ; break; }
+      }
+    }
+    const recorrido = Math.hypot(x-antesX,z-antesZ);
+    fase = recorrido>0 ? fase + recorrido*3.2 : 0;
     const a = Math.sin(fase) * (anda ? 0.5 : 0), u = op.userData;   // a > 0: pierna izquierda adelante
     u.pi.cad.rotation.x = -a; u.pd.cad.rotation.x = a;
     u.pi.rod.rotation.x = 0.08 + Math.max(0, a) * 1.1; u.pd.rod.rotation.x = 0.08 + Math.max(0, -a) * 1.1;   // la rodilla se dobla cuando la pierna va atrás
@@ -339,7 +423,7 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
     if (u.cola) u.cola.rotation.z = Math.sin(t / 130) * (anda ? 0.55 : 0.25);   // la cola se mueve
     if (u.empuja) { u.bi.hom.rotation.x = u.bd.hom.rotation.x = -1.05; u.bi.cod.rotation.x = u.bd.cod.rotation.x = -0.35; }   // manos en la manija
     if (u.vehiculo) { u.cuerpo.position.y = 0; u.cuerpo.rotation.y = 0; u.cuerpo.rotation.z = u.moto ? -giro * 0.25 - l * 0.2 : 0; }   // la moto se inclina al girar
-    if (u.ruedas && anda) for (const w of u.ruedas) w.rotation.x += (f || 0.5) * v / w.userData.r;
+    if (u.ruedas && anda) for (const w of u.ruedas) w.rotation.x += Math.sign(f || 1) * recorrido / w.userData.r;
     if (u.alas) { const enAire = alt > 0.05, bat = enAire ? Math.sin(t / (anda ? 75 : 110)) * 0.75 : 0;
       for (const w of u.alas) { w.h.rotation.z = enAire ? w.sx * (0.1 + bat) : w.sx * -1.25; w.cd.rotation.z = enAire ? w.sx * bat * 0.6 : w.sx * -0.5; }
       u.cuerpo.rotation.x = enAire ? (anda ? 0.5 : 0.15) : 0; }
@@ -370,8 +454,12 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
     else {   // tercera persona: detrás y arriba del operario; se acerca si un rack tapa la cámara
       // cerca: detrás del operario (se acerca si un rack tapa); lejos: sube por encima de los racks y mira al operario desde arriba
       const alto = (d) => ye + AO + 0.6 - Math.sin(pitch) * d * 0.6 + Math.max(0, d - 4) * 1.3;
-      const tapa = (dd) => { for (let q = Math.min(1, dd); q <= dd; q += 0.5) if (obs.choca(x - sy * q, z - cy * q, arriba)) return true; return obs.choca(x - sy * dd, z - cy * dd, arriba); };   // hay un rack entre la cámara y el personaje
-      let d = dist; while (d > 0.8 && alto(d) < y + 10 && tapa(d)) d -= 0.2;
+      let d = dist;
+      if (alto(d)<y+10) for(let q=.35;q<=dist+.15;q+=.15) {
+        if (obs.choca(x-sy*q,z-cy*q,arriba)) { d=Math.max(.28,q-.18); break; }
+      }
+      // Recortar de inmediato al acercarse a un rack; recuperar la distancia suavemente.
+      camDist = Math.min(d,camDist+(d-camDist)*(1-Math.exp(-5*dt))); d=camDist;
       cabina = !!u.horq && d < 2.2;   // de frente al rack no cabe la cámara detrás: se pasa a la vista del conductor, con mástil, horquillas y carga a la vista
       if (cabina) camera.position.set(x + sy * (u.plataforma ? 0.75 : 0.2), ojo.y, z + cy * (u.plataforma ? 0.75 : 0.2)); else
       camera.position.set(x - sy * d, Math.min(alto(d), techo - 0.35), z - cy * d);   // bajo el mezanine la cámara no atraviesa la placa
@@ -385,12 +473,19 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
     const txt2 = U0.vuela ? txt + ` · altura ${Math.round(alt)} m (Espacio sube · C baja)` : txt;
     if (txt2 !== ultimoDonde) { donde.textContent = txt2; ultimoDonde = txt2; rotular?.(); }
     if (false) { donde.textContent = txt; ultimoDonde = txt; rotular?.(); }
-    alCuadro?.(x, y, z);
+    alCuadro?.(x, y, z, dt, parq, !!(u.vehiculo || u.empuja));
     renderer.render(scene, camera);
     raf = requestAnimationFrame(cuadro);
   }
 
   function entrar() {
+    window.addEventListener('blur',reposo);
+    if(tactil) {
+      cont.append(pad);
+      canvas.addEventListener('pointerdown',tocar);
+      canvas.addEventListener('pointermove',mirar);
+      canvas.addEventListener('lostpointercapture',soltarMirada);
+    }
     activo = true; controls.enabled = false; camera.near = 0.05; camera.updateProjectionMatrix();
     scene.add(op, marcas, haz, marca, migas, faro); cont.appendChild(hud); cont.appendChild(retic); izq.append(mini); cont.appendChild(izq);   /* leyenda y mapa en una columna a la izquierda: abajo al centro tapaban al personaje */
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false, capture: true }); hud.querySelector('.hud-salir').onclick = salir;
@@ -401,6 +496,10 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   }
   function salir() {
     if (!activo) return; activo = false; cancelAnimationFrame(raf);
+    window.removeEventListener('blur',reposo); pad.remove(); clearTimeout(avisar.t);
+    canvas.removeEventListener('pointerdown',tocar);
+    canvas.removeEventListener('pointermove',mirar);
+    canvas.removeEventListener('lostpointercapture',soltarMirada);
     if (document.pointerLockElement) document.exitPointerLock();
     window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onKey, true);
     document.removeEventListener('mousemove', onMouse); renderer.domElement.removeEventListener('click', onClick);
@@ -414,4 +513,126 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   entrar();
   return { salir, get activo() { return activo; }, posicion: () => [x, z], rayo, maniobra, avisar, personaje: (t) => { poner(t); op.visible = !primera; },
     equipo: () => { const u = op.userData; return { tipo: tipoAct, palet: !!u.palet, sube: u.sube || 0, plataforma: !!u.plataforma, elev, y, alcance: (u.plataforma ? elev : 0) + 2.3 }; } };
+}
+
+// Tráfico ilustrativo. Las rutas se calculan en coordenadas de mundo y nunca escriben en el WMS.
+export function pasillosSimulados(obs, parqueados = []) {
+  const suelo = obs.cajas.filter(c => !c.arriba);
+  const bloques = [...suelo, ...obs.tuneles, ...parqueados.map(q =>
+    ({x0:q.x-2.3,x1:q.x+2.3,z0:q.z-2.3,z1:q.z+2.3}))];
+  const filas = new Map(), candidatas = [];
+  for (const c of suelo) {
+    if (c.columna || c.rack == null) continue;
+    const k = c.area + ':' + c.rack;
+    if (!filas.has(k)) filas.set(k, {...c});
+    const b = filas.get(k);
+    for (const eje of ['x','z']) {
+      b[eje+'0'] = Math.min(b[eje+'0'], c[eje+'0']);
+      b[eje+'1'] = Math.max(b[eje+'1'], c[eje+'1']);
+    }
+  }
+  // Reservar un corredor completo incluyendo horquillas y contrapeso.
+  const margen = .87;
+  for (const b of filas.values()) {
+    const horizontal = b.x1-b.x0 >= b.z1-b.z0;
+    const a = horizontal ? 'x' : 'z', p = horizontal ? 'z' : 'x';
+    const inicio = b[a+'0']-1, fin = b[a+'1']+1;
+    if (fin-inicio < 7) continue;
+    const vecinos = bloques.filter(c => c[a+'1'] >= inicio && c[a+'0'] <= fin &&
+      c[p+'1'] >= b[p+'0']-4 && c[p+'0'] <= b[p+'1']+4);
+    for (const signo of [-1,1]) {
+      const borde = b[p+(signo>0?'1':'0')];
+      let distancia = 3.2;
+      for (const c of vecinos) {
+        const hueco = signo*(c[p+(signo>0?'0':'1')]-borde);
+        if (hueco>0 && c[a+'1']>inicio+1 && c[a+'0']<fin-1) distancia = Math.min(distancia,hueco);
+      }
+      const carril = borde + signo*Math.max(.96,distancia/2);
+      const cortes = vecinos.filter(c=>c[p+'0']<=carril+margen && c[p+'1']>=carril-margen)
+        .map(c=>[c[a+'0']-.24,c[a+'1']+.24]).sort((u,v)=>u[0]-v[0]);
+      let desde = inicio;
+      for (const [hasta,siguiente] of [...cortes,[fin,fin]]) {
+        const largo = Math.min(fin,hasta)-desde;
+        if (largo>=7) {
+          const x = horizontal ? desde : carril, z = horizontal ? carril : desde;
+          const dx = horizontal ? 1 : 0, dz = 1-dx;
+          candidatas.push({x,z,dx,dz,largo,area:b.area,
+            x0:x-margen,x1:x+dx*largo+margen,z0:z-margen,z1:z+dz*largo+margen});
+        }
+        desde = Math.max(desde,siguiente);
+      }
+    }
+  }
+  // Una vía por equipo, sin cruces entre rutas. Repartir la flota entre las áreas.
+  const rutas = [], usadas = new Set();
+  candidatas.sort((a,b)=>b.largo-a.largo);
+  for (const repartir of [true,false]) for (const r of candidatas) {
+    if (repartir && usadas.has(r.area)) continue;
+    if (rutas.some(q=>r.x0<=q.x1 && r.x1>=q.x0 && r.z0<=q.z1 && r.z1>=q.z0)) continue;
+    rutas.push(r); usadas.add(r.area);
+    if (rutas.length===8) return rutas;
+  }
+  return rutas;
+}
+
+export function crearTrafico(THREE, scene, modelo, estacionados) {
+  const obs = obstaculos(modelo);
+  const escalera = muelles(modelo)?.escalera;
+  if (escalera) {
+    const e=escalera, fin=e.tPlaca+e.sg*e.run;
+    const t0=Math.min(fin,e.tPlaca), t1=Math.max(fin,e.tPlaca);
+    const b=e.eje==='x' ? {x0:t0,x1:t1,z0:e.cMin,z1:e.cMax} : {x0:e.cMin,x1:e.cMax,z0:t0,z1:t1};
+    const pts=esquinasMundo(modelo.origenes[e.area],{...b,y0:0,y1:1});
+    const xs=pts.map(p=>p[0]), zs=pts.map(p=>p[2]);
+    obs.cajas.push({columna:true,x0:Math.min(...xs),x1:Math.max(...xs),z0:Math.min(...zs),z1:Math.max(...zs)});
+  }
+  const tipos = ['montacargas','estibador_bordo','estibador_pie','apilador','stockpicker','kart','estibador_pie','estibador_bordo'];
+  const grupo = new THREE.Group();
+  const flota = pasillosSimulados(obs,estacionados).map((r,i)=>{
+    const tipo = tipos[i], fig = crearPersonaje(THREE,tipo), u = fig.userData;
+    const sombra = new THREE.Mesh(new THREE.CircleGeometry(1,20).rotateX(-Math.PI/2),
+      new THREE.MeshBasicMaterial({color:0x1a202b,transparent:true,opacity:.23,depthWrite:false}));
+    sombra.scale.set(.66,1,1.48); sombra.position.set(0,.024,.55); fig.add(sombra);
+    fig.rotation.y = r.dx ? Math.PI/2 : 0;
+    const min = 1.4, max = r.largo-2.6;
+    const s = min+(max-min)*((.28+i*.37)%1);
+    fig.position.set(r.x+r.dx*s,0,r.z+r.dz*s);
+    grupo.add(fig);
+    return {r,fig,u,min,max,s,dir:i%2?-1:1,v:0,fase:0,espera:0,vel:u.vehiculo?1.85:1.04};
+  });
+  scene.add(grupo);
+  function avanzar(dt, jugador, visible) {
+    for (const q of flota) {
+      const {r,fig,u} = q;
+      fig.visible = visible(r.area);
+      if (!fig.visible) continue;
+      const pos = fig.position;
+      const cerca = jugador && ((jugador.y<2.8 && Math.hypot(jugador.x-pos.x,jugador.z-pos.z)<(jugador.equipo?5.1:3.7)) ||
+        jugador.parq.some(p=>Math.hypot(p.x-pos.x,p.z-pos.z)<4.7));
+      const falta = q.dir>0 ? q.max-q.s : q.s-q.min;
+      const objetivo = cerca || q.espera>0 ? 0 : Math.min(q.vel, Math.sqrt(2*Math.max(0,falta)));
+      q.v += Math.max(-2.4*dt,Math.min(1.3*dt,objetivo-q.v));
+      const paso = q.dir*Math.min(Math.max(0,falta), cerca ? 0 : q.v*dt);
+      q.s += paso;
+      if (q.espera>0) {
+        q.espera = Math.max(0,q.espera-dt);
+        if (u.horq) u.horq.position.y = .55*Math.sin(Math.PI*q.espera/3)**2;
+        if (!q.espera) q.dir *= -1;
+      } else if (falta<.004) { q.v=0; q.espera=3; }
+      pos.set(r.x+r.dx*q.s,0,r.z+r.dz*q.s);
+      for (const w of u.ruedas) w.rotation.x += paso/w.userData.r;
+      if (u.empuja) {
+        q.fase += paso*4.4;
+        const a = Math.sin(q.fase)*.45*(cerca?0:Math.min(1,q.v*3));
+        u.pi.cad.rotation.x=-a; u.pd.cad.rotation.x=a;
+        u.pi.rod.rotation.x=.08+Math.max(0,a); u.pd.rod.rotation.x=.08+Math.max(0,-a);
+        u.bi.hom.rotation.x=u.bd.hom.rotation.x=-1.05;
+        u.bi.cod.rotation.x=u.bd.cod.rotation.x=-.35;
+      }
+    }
+  }
+  return {flota, avanzar, quitar() {
+    scene.remove(grupo);
+    grupo.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+  }};
 }
