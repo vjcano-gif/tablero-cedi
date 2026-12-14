@@ -5,6 +5,29 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CEDI · Gestión de inventario y mapa 3D</title>
 <link rel="stylesheet" href="estilos.css">
+<style>
+#v-laboratorio{max-width:1190px;margin:auto;padding:18px;color:#173c46;overflow-wrap:anywhere}
+.lhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.lhead h2,.lrf h3{margin:0 0 6px;color:inherit}
+.lgrid{display:grid;grid-template-columns:1fr 1.55fr 1.16fr;gap:18px;align-items:start}
+.lgrid>div{display:grid;gap:10px;min-width:0;border-radius:15px;padding:18px;background:white;border:1px solid #d6e2e6}
+.lgrid .lrf{background:#112f3c;color:#f5fcff;box-shadow:0 10px 24px #172c3820;border:5px solid #0c2330}
+.lgrid small{font-size:12px;letter-spacing:.04em}
+.lgrid button,.lgrid input,.lgrid select{box-sizing:border-box;white-space:normal;min-width:0;padding:10px;border-radius:7px;border:1px solid #adcad0;background:#fff;color:#113849}
+.lgrid button{cursor:pointer}
+.lgrid .sel,.lgrid form button,.lgrid button:hover{background:#007568;color:white;border-color:#008272}
+.lgrid form,.lgrid label{display:grid;gap:7px}
+.lgrid input,.lgrid select{font:600 16px monospace;width:100%}
+.lgrid .atrib{grid-template-columns:1fr 1fr}
+.lrf article{border-top:1px solid #40606a;padding-top:12px}
+.lrf article button{margin:6px 6px 0 0}
+.lrf [role=status]{color:#9bf5d4}
+.lrf .bad[role=status]{color:#ffc4a3}
+.lnote p{margin:0;line-height:1.5}
+.lnote button{font:600 15px monospace;border-style:dashed}
+.lnote hr{width:100%;border:0;border-top:1px solid #d6e2e6}
+@media(max-width:850px){.lgrid{grid-template-columns:1fr}.lgrid .lmenu{display:flex;overflow:auto;padding:8px}.lmenu button{flex:0 0 140px}.lmenu small{display:none}}
+</style>
 </head>
 <body>
 <header class="barra">
@@ -24,6 +47,7 @@
   <button data-v="antiguedad">Antigüedad</button>
   <button data-v="estados">Inventario por estado</button>
   <button data-v="mapa">Gemelo 3D</button>
+  <button data-v="laboratorio">Laboratorio WMS</button>
   <button data-v="slotting">Slotting</button>
   <button data-v="ddmrp">DDMRP</button>
   <button data-v="fuentes">Fuentes y calidad</button>
@@ -104,6 +128,7 @@
     <div class="mapa-lienzo" id="mLienzo"><div id="mSobre" class="sobre"></div><div id="mCob" class="cob-flot"></div><div class="modo-arrastre" role="group" aria-label="Qué hace arrastrar con el mouse"><button type="button" id="mGirar" class="activo" title="Arrastrar con el botón izquierdo gira la vista">⟳ Girar</button><button type="button" id="mMover" title="Arrastrar con el botón izquierdo desplaza la vista">✥ Desplazar</button><button type="button" id="mCaminar" title="Recorrer el CEDI a pie: W A S D para caminar, mouse para mirar">🚶 Caminar</button><button type="button" id="mAmplio" title="Ocultar o mostrar los paneles laterales (filtros y ficha) para agrandar el mapa">⛶ Ampliar</button><button type="button" id="mTour" title="La cámara recorre sola el CEDI alrededor de lo que está mirando. Un clic en el mapa lo detiene.">🎬 Recorrido</button></div><div id="mLeyenda" class="leyenda flotante"></div></div>
     <aside class="mapa-panel" id="mPanel"></aside>
   </section>
+  <section id="v-laboratorio" class="vista" hidden></section>
   <section id="v-slotting" class="vista" hidden></section>
   <section id="v-ddmrp" class="vista" hidden></section>
   <section id="v-fuentes" class="vista" hidden></section>
