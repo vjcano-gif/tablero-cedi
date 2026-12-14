@@ -13,7 +13,7 @@ export const CAMPOS = {
     area: ['area', 'zona de almacen', 'bodega'],
     qty: ['cantidad almacen', 'cantidad', 'existencia', 'qty', 'saldo', 'unidades', 'stock'],
     estado: ['estado de inventario', 'estado del inventario', 'estado'],
-    lpn: ['lpn', 'licencia', 'pallet', 'estiba'],
+    lpn: ['ilpn','ilpn id','lpn', 'licencia', 'pallet', 'estiba'],
     recogido: ['inventario recogido', 'recogido', 'comprometido'],
     retencion: ['en retencion', 'retencion', 'bloqueado'],
     f_rec: ['fecha de recepcion', 'fecha recepcion', 'fecha de ingreso', 'fecha ingreso', 'fecha entrada'],
@@ -23,6 +23,12 @@ export const CAMPOS = {
     est_ubic: ['estado de ubicacion'],
   },
   maestro: {
+    elegible_slot: ['eligible for slotting','elegible para slotting'],
+    zona_slot: ['zona slotting','slotting zone'],
+    uom_slot: ['slotting uom','uom de slotting'],
+    seguimiento_lpn: ['lpn tracked','rastreo por lpn'],
+    por_recoger: ['to be picked','por recoger'],
+    por_llenar: ['to be filled','por llenar'],
     cod: ['ubicacion', 'location', 'codigo de ubicacion', 'posicion'],
     area: ['area', 'zona de almacen', 'bodega'],
     estado_m: ['estado de ubicacion', 'estado'],
@@ -44,6 +50,13 @@ export const CAMPOS = {
     cnt_pend: ['cnt_pnd_flg', 'conteo pendiente', 'recuento en curso'],
   },
   articulos: {
+    uom_demanda: ['demand uom','uom de demanda'],
+    grupo_slot: ['merchandising group','merchandizing group','grupo slotting'],
+    tipo_inventario: ['inventory type','tipo de inventario'],
+    ancho_cm: ['unit width cm','ancho unitario cm'],
+    largo_cm: ['unit length cm','largo unitario cm'],
+    alto_cm: ['unit height cm','alto unitario cm'],
+    ean: ['ean','gtin','codigo de barras del articulo'],
     sku: ['articulo', 'sku', 'item', 'codigo', 'referencia', 'producto'],
     costo: ['coste uni', 'costo unitario', 'costo', 'coste', 'precio costo'],
     valor: ['valor inventario', 'valor total', 'valor'],
@@ -334,7 +347,8 @@ export async function construir(archivos, cfg, avance = () => {}) {
     avance('Leyendo artículos…', 0);
     const a = archivos.articulos, filas = await leerVarios(a, 'Leyendo artículos…', avance), corteA = archivos.corteArticulos || corte;
     for (const r of filas) { const sku = txt(r.sku); if (!sku || art.has(sku)) continue;
-      const o = { costo: num(r.costo), valor: num(r.valor), erp_total: num(r.erp_total), erp_disp: num(r.erp_disp), erp_reserv: num(r.erp_reserv), erp_restr: num(r.erp_restr),
+      const o = {uom_demanda:txt(r.uom_demanda),grupo_slot:txt(r.grupo_slot),tipo_inventario:txt(r.tipo_inventario),ean:txt(r.ean),
+        ancho_cm:num(r.ancho_cm),largo_cm:num(r.largo_cm),alto_cm:num(r.alto_cm), costo: num(r.costo), valor: num(r.valor), erp_total: num(r.erp_total), erp_disp: num(r.erp_disp), erp_reserv: num(r.erp_reserv), erp_restr: num(r.erp_restr),
         sublinea: txt(r.sublinea), marca: txt(r.marca), fam: txt(r.fam), peso_u: num(r.peso_u), vol_u: num(r.vol_u), f_alta: fecha(r.f_alta, 'dmy'), lt: num(r.lt), moq: num(r.moq), en_orden: num(r.en_orden), u_caja: num(r.u_caja) };
       if (o.valor == null && o.costo != null && o.erp_total != null) o.valor = o.costo * o.erp_total;
       art.set(sku, o); }
@@ -389,15 +403,15 @@ export async function construir(archivos, cfg, avance = () => {}) {
     const duenio = new Map(); for (const [i, a] of porArchivo.entries()) for (const [f, n] of a.lineasDia) { const d = duenio.get(f); if (!d || n > d.n) duenio.set(f, { i, n }); }
     const salidas = []; for (const [i, a] of porArchivo.entries()) for (const o of a.ag.values()) if (duenio.get(o.fecha).i === i) salidas.push(o);
     if (salidas.length) {
-      const corteV = salidas.reduce((m, o) => o.fecha > m ? o.fecha : m, ''), ini30 = sumarDias(corteV, -29), ini90 = sumarDias(corteV, -89), prevIni = sumarDias(corteV, -59), prevFin = sumarDias(ini30, -1);
+      const corteV = salidas.reduce((m, o) => o.fecha > m ? o.fecha : m, ''), ini30 = sumarDias(corteV, -29), ini84 = sumarDias(corteV,-83), ini90 = sumarDias(corteV, -89), prevIni = sumarDias(corteV, -59), prevFin = sumarDias(ini30, -1);
       for (const o of salidas) { const g = L[o.sku] || (L[o.sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 });
         // cada (artículo, día) es único: un día pertenece a un solo archivo
-        if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty;
+        if(o.fecha>=ini84){g.v84=(g.v84||0)+o.qty;g.l84=(g.l84||0)+o.lineas;} if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty;
         if (!g.ult || o.fecha > g.ult) g.ult = o.fecha; }
       // demanda por flujo (prefijo del pedido): mismas ventanas, con las salidas de los pedidos de cada flujo
       if (porArchivo.some(a => a.agF.size)) { for (const [i, a] of porArchivo.entries()) for (const o of a.agF.values()) { if (duenio.get(o.fecha).i !== i) continue;
         const M = LF[o.fl] || (LF[o.fl] = {}), g = M[o.sku] || (M[o.sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, sq90: 0 });
-        if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty; } }
+        if(o.fecha>=ini84){g.v84=(g.v84||0)+o.qty;g.l84=(g.l84||0)+o.lineas;} if (o.fecha >= ini90) { g.v90 += o.qty; g.l90 += o.lineas; g.sq90 += o.qty * o.qty; } if (o.fecha >= ini30) { g.v30 += o.qty; g.l30 += o.lineas; } if (o.fecha >= prevIni && o.fecha <= prevFin) g.vprev30 += o.qty; } }
       // pedidos pendientes (demanda calificada: ya vencidos o para el corte) y cancelados de los últimos 90 días
       const nuevoL = (sku) => L[sku] || (L[sku] = { v30: 0, v90: 0, vprev30: 0, l30: 0, l90: 0, ult: null, sq90: 0 }); let pendT = 0, califT = 0, cancT = 0, lcancT = 0;
       const maxF = porArchivo.map(a => [...a.lineasDia.keys()].sort().at(-1) || ''), ultimo = maxF.reduce((b, f, i) => f >= maxF[b] ? i : b, 0);   // exportaciones que se solapan no duplican pedidos abiertos
@@ -413,7 +427,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
       for (let d = ini90; d <= corteV; d = sumarDias(d, 1)) serie.push([d, sg.get(d) || 0]);
       diarias = salidas.filter(o => o.fecha >= sumarDias(corteV, -119) && G.has(o.sku)).map(o => [o.sku, o.fecha, o.qty]);
       ventasInfo = { disponible: true, corte: corteV, ventanas: { v30: [ini30, corteV], v90: [ini90, corteV], vprev30: [prevIni, prevFin] },
-        completa30: cubre(ini30, corteV), completa90: cubre(ini90, corteV), completa_prev30: cubre(prevIni, prevFin),
+        completa84: cubre(ini84,corteV), completa30: cubre(ini30, corteV), completa90: cubre(ini90, corteV), completa_prev30: cubre(prevIni, prevFin),
         intervalos_cubiertos: inter, bloque_continuo_desde: inter[inter.length - 1][0], dias_bloque_continuo: diasEntre(corteV, inter[inter.length - 1][0]) + 1,
         regla_demanda: 'Demanda = cantidades positivas de los archivos de salidas (ventas y traslados) que pasan los filtros de cada archivo.',
         clave_deduplicacion: 'Cada fecha se toma de un solo archivo: el que trae más líneas de ese día.', motivos: [], solape: { dias_en_mas_de_un_archivo: 0, lineas_descartadas_por_solape: 0, pares: [] },
@@ -434,12 +448,13 @@ export async function construir(archivos, cfg, avance = () => {}) {
     avance('Leyendo maestro de ubicaciones…', 0);
     const mt = archivos.maestro, filas = await leerVarios(mt, 'Leyendo ubicaciones…', avance), ord = ordenFechas(filas.slice(0, 5000).map(r => r.f_conteo));
     for (const r of filas) { const cod = txt(r.cod); if (!cod) continue; const u = U.get(cod) || { cod, con_stock: 0 };
-      Object.assign(u, { area: txt(r.area) || u.area, estado_m: txt(r.estado_m), alto: cm(r.alto), largo: cm(r.largo), ancho: cm(r.ancho), acceso: txt(r.acceso), categoria: txt(r.categoria), zona_rec: txt(r.zona_rec), f_conteo: fecha(r.f_conteo, ord), en_maestro: 1,
+      Object.assign(u, {elegible:txt(r.elegible_slot)?+verdad(r.elegible_slot):null,
+        seguimiento:txt(r.seguimiento_lpn)?+verdad(r.seguimiento_lpn):null,zonaSlot:txt(r.zona_slot),uomSlot:txt(r.uom_slot), area: txt(r.area) || u.area, estado_m: txt(r.estado_m), alto: cm(r.alto), largo: cm(r.largo), ancho: cm(r.ancho), acceso: txt(r.acceso), categoria: txt(r.categoria), zona_rec: txt(r.zona_rec), f_conteo: fecha(r.f_conteo, ord), en_maestro: 1,
         cap: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e9 && (!t || t.includes('volumen')) ? c : null; })(),   // capacidad volumétrica (cm³) del WMS
         capU: (() => { const c = num(r.cap_max), t = norm(r.cap_tipo); return c > 0 && c < 1e7 && (t === 'cada' || t.includes('unidad')) ? c : null; })(),   // capacidad en unidades (tipo Cada)
         asig: verdad(r.asignada), util: r.utilizable == null || r.utilizable === '' ? null : verdad(r.utilizable),
         recog: r.recogible == null || r.recogible === '' ? null : verdad(r.recogible), reabOk: r.reab_ok == null || r.reab_ok === '' ? null : verdad(r.reab_ok),
-        pend: num(r.cap_pend) > 0 || verdad(r.repl_pend), cntPend: verdad(r.cnt_pend) });   // utilizable = activa en el WMS   // asignada a un artículo en el WMS (slotting amarrado)
+        pend: num(r.por_recoger)>0 || num(r.por_llenar)>0 || num(r.cap_pend) > 0 || verdad(r.repl_pend), cntPend: verdad(r.cnt_pend) });   // utilizable = activa en el WMS   // asignada a un artículo en el WMS (slotting amarrado)
       U.set(cod, u); }
     maestroInfo = { disponible: true, archivo: nombres(mt), fecha: fechaArchivos(mt), rezago_dias: fechaArchivos(mt) ? diasEntre(hoy, fechaArchivos(mt)) : null, filas: filas.length, ubicaciones: [...U.values()].filter(u => u.en_maestro).length, nota: 'Maestro de ubicaciones cargado por el usuario.' };
   }
@@ -462,15 +477,15 @@ export async function construir(archivos, cfg, avance = () => {}) {
   // ---------- empaquetado
   avance('Armando el tablero…', 1);
   const gs = [...G.values()].sort((a, b) => a.sku < b.sku ? -1 : 1), idxItem = new Map(gs.map((g, i) => [g.sku, i])), idxUb = new Map(ub.map((u, i) => [u.cod, i]));
-  const items = {}, cols = ['sku', 'desc', 'clase', 'fam', 'tipo_utlz', 'sublinea', 'marca', 'f_alta', 'exist', 'n_ubic', 'n_part', 'q_disp', 'q_recog', 'q_rest', 'q_carga', 'q_caduc', 'q_novend', 'q_otro', 'q_retenido',
-    'edad_max', 'edad_min', 'edad_prom', 'q_fecha', 'q_sin_fecha', 'q_fifo', 'q_cad', 'q_vencido', 'venc_min', 'mov_min', 'r0', 'r1', 'r2', 'r3', 'r4', 'v30', 'v90', 'vprev30', 'l30', 'l90', 'peso_u', 'vol_u', 'ult_venta', 'ult_fuente', 'erp_total', 'erp_disp', 'erp_reserv', 'erp_restr', 'costo', 'valor', 'lt', 'moq', 'en_orden', 'u_caja', 'cv90', 'pend', 'dem_calif', 'canc90', 'lcanc90'];
+  const items = {}, cols = ['uom_demanda','grupo_slot','tipo_inventario','ancho_cm','largo_cm','alto_cm','ean','sku', 'desc', 'clase', 'fam', 'tipo_utlz', 'sublinea', 'marca', 'f_alta', 'exist', 'n_ubic', 'n_part', 'q_disp', 'q_recog', 'q_rest', 'q_carga', 'q_caduc', 'q_novend', 'q_otro', 'q_retenido',
+    'edad_max', 'edad_min', 'edad_prom', 'q_fecha', 'q_sin_fecha', 'q_fifo', 'q_cad', 'q_vencido', 'venc_min', 'mov_min', 'r0', 'r1', 'r2', 'r3', 'r4', 'v84','l84','v30', 'v90', 'vprev30', 'l30', 'l90', 'peso_u', 'vol_u', 'ult_venta', 'ult_fuente', 'erp_total', 'erp_disp', 'erp_reserv', 'erp_restr', 'costo', 'valor', 'lt', 'moq', 'en_orden', 'u_caja', 'cv90', 'pend', 'dem_calif', 'canc90', 'lcanc90'];
   for (const c of cols) items[c] = [];
   const hayV = ventasInfo.disponible;
   for (const g of gs) { const a = art.get(g.sku) || {}, l = L[g.sku];
-    const v = { sku: g.sku, desc: g.desc, clase: sinArticulo(g.sku) ? 'P' : 'M', fam: a.fam ?? null, tipo_utlz: null, sublinea: a.sublinea ?? null, marca: a.marca ?? null, f_alta: a.f_alta ?? null, exist: g.exist, n_ubic: g.ubics.size, n_part: g.n_part,
+    const v = { ...a, sku: g.sku, desc: g.desc, clase: sinArticulo(g.sku) ? 'P' : 'M', fam: a.fam ?? null, tipo_utlz: null, sublinea: a.sublinea ?? null, marca: a.marca ?? null, f_alta: a.f_alta ?? null, exist: g.exist, n_ubic: g.ubics.size, n_part: g.n_part,
       q_retenido: g.q_retenido, edad_max: g.edad_max, edad_min: g.edad_min, edad_prom: g.q_fecha ? Math.round(10 * g.edq / g.q_fecha) / 10 : null, q_fecha: g.q_fecha, q_sin_fecha: g.exist - g.q_fecha,
       q_fifo: g.q_fifo, q_cad: g.q_cad, q_vencido: g.q_vencido, venc_min: g.venc_min, mov_min: g.mov_min,
-      v30: hayV ? (l ? l.v30 : 0) : null, v90: hayV ? (l ? l.v90 : 0) : null, vprev30: hayV ? (l ? l.vprev30 : 0) : null, l30: hayV ? (l ? l.l30 : 0) : null, l90: hayV ? (l ? l.l90 : 0) : null,
+      v84:hayV?(l?.v84||0):null,l84:hayV?(l?.l84||0):null,v30: hayV ? (l ? l.v30 : 0) : null, v90: hayV ? (l ? l.v90 : 0) : null, vprev84:hayV?(l?.v84||0):null,l84:hayV?(l?.l84||0):null,v30: hayV ? (l ? l.vprev30 : 0) : null, l30: hayV ? (l ? l.l30 : 0) : null, l90: hayV ? (l ? l.l90 : 0) : null,
       peso_u: a.peso_u ?? null, vol_u: a.vol_u ?? null, ult_venta: l ? l.ult : null, ult_fuente: l ? 'Archivos de salidas cargados' : null,
       erp_total: a.erp_total ?? null, erp_disp: a.erp_disp ?? null, erp_reserv: a.erp_reserv ?? null, erp_restr: a.erp_restr ?? null, costo: a.costo ?? null, valor: a.valor ?? null, lt: a.lt ?? null, moq: a.moq ?? null, en_orden: a.en_orden ?? null, u_caja: a.u_caja > 0 ? a.u_caja : null,
       pend: l && l.pend ? l.pend : (hayV ? 0 : null), dem_calif: l && l.calif ? l.calif : (hayV ? 0 : null), canc90: l && l.canc90 ? l.canc90 : (hayV ? 0 : null), lcanc90: l && l.lcanc90 ? l.lcanc90 : (hayV ? 0 : null),
@@ -484,7 +499,7 @@ export async function construir(archivos, cfg, avance = () => {}) {
     b: w.map(x => x.base), l: w.map(x => x.lpn), r: w.map(x => +x.retencion), f: w.map(x => x.f_edad), v: w.map(x => x.d_venc), mv: w.map(x => x.d_mov), vd: w.map(x => +x.dudosa) };
   const cod = (k) => codificar(ub.map(u => u[k] ?? null));
   const [ar, arN] = cod('area'), [emC, emN] = cod('estado_m'), [acC, acN] = cod('acceso'), [euC, euN] = cod('est_ubic'), [zoC, zoN] = cod('zona'), [teC, teN] = cod('estiba');
-  const ubic = { cod: ub.map(u => u.cod), zo: zoC, te: teC, eu: euC, ar, em: emC, ac: acC, m: ub.map(u => u.en_maestro ? 1 : 0),
+  const ubic = { elegible:ub.map(u=>u.elegible??null),seguimiento:ub.map(u=>u.seguimiento??null),zonaSlot:ub.map(u=>u.zonaSlot||null),uomSlot:ub.map(u=>u.uomSlot||null),cod: ub.map(u => u.cod), zo: zoC, te: teC, eu: euC, ar, em: emC, ac: acC, m: ub.map(u => u.en_maestro ? 1 : 0),
     h: ub.map(u => u.alto != null ? Math.round(u.alto) : null), l: ub.map(u => u.largo != null ? Math.round(u.largo) : null), w: ub.map(u => u.ancho != null ? Math.round(u.ancho) : null), fc: ub.map(u => u.f_conteo || null), cv: ub.map(u => u.cap || null), cu: ub.map(u => u.capU || null), ut: ub.map(u => u.util == null ? null : u.util ? 1 : 0), as: ub.map(u => u.asig ? 1 : 0),
     ro: ub.map(u => u.reabOk == null ? null : u.reabOk ? 1 : 0), pe: ub.map(u => u.pend ? 1 : 0), cp: ub.map(u => u.cntPend ? 1 : 0) };
   // ---------- slotting amarrado del WMS (operaciones de reabastecimiento): artículo → ubicación de picking con máximo y mínimo en unidades
@@ -519,8 +534,8 @@ export async function construir(archivos, cfg, avance = () => {}) {
   // demanda por flujo, alineada con los artículos (slotting separado por flujo: cada uno con sus áreas)
   let flujos = null;
   if (Object.keys(LF).length) { const nombres = [GEN, ...(cfg.flujos || []).map(x => x.nombre).filter(n => n && n !== GEN)], porItem = {};
-    for (const n of nombres) { const M = LF[n] || {}, o = { v30: [], v90: [], vprev30: [], l30: [], l90: [], cv90: [] };
-      for (const g of gs) { const x = M[g.sku]; o.v30.push(x ? x.v30 : 0); o.v90.push(x ? x.v90 : 0); o.vprev30.push(x ? x.vprev30 : 0); o.l30.push(x ? x.l30 : 0); o.l90.push(x ? x.l90 : 0);
+    for (const n of nombres) { const M = LF[n] || {}, o = { v84:[],l84:[],v30: [], v90: [], vprev30: [], l30: [], l90: [], cv90: [] };
+      for (const g of gs) { const x = M[g.sku]; o.v84.push(x?.v84||0);o.l84.push(x?.l84||0);o.v30.push(x ? x.v30 : 0); o.v90.push(x ? x.v90 : 0); o.vprev30.push(x ? x.vprev30 : 0); o.l30.push(x ? x.l30 : 0); o.l90.push(x ? x.l90 : 0);
         o.cv90.push(x && x.v90 > 0 ? Math.sqrt(Math.max(0, x.sq90 / 90 - (x.v90 / 90) ** 2)) / (x.v90 / 90) : null); }
       porItem[n] = o; }
     const resto = (cfg.flujos || []).flatMap(x => x.areas || []);
