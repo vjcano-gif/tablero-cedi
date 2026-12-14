@@ -11,7 +11,7 @@
 .lhead h2,.lrf h3{margin:0 0 6px;color:inherit}
 .lgrid{display:grid;grid-template-columns:1fr 1.55fr 1.16fr;gap:18px;align-items:start}
 .lgrid>div{display:grid;gap:10px;min-width:0;border-radius:15px;padding:18px;background:white;border:1px solid #d6e2e6}
-.lgrid .lrf{background:#112f3c;color:#f5fcff;box-shadow:0 10px 24px #172c3820;border:5px solid #0c2330}
+.lgrid .lrf{background:#f3f5f9;color:#19314d;overflow:hidden;box-shadow:0 10px 24px #172c3820;border:5px solid #0c2330}
 .lgrid small{font-size:12px;letter-spacing:.04em}
 .lgrid button,.lgrid input,.lgrid select{box-sizing:border-box;white-space:normal;min-width:0;padding:10px;border-radius:7px;border:1px solid #adcad0;background:#fff;color:#113849}
 .lgrid button{cursor:pointer}
@@ -19,10 +19,17 @@
 .lgrid form,.lgrid label{display:grid;gap:7px}
 .lgrid input,.lgrid select{font:600 16px monospace;width:100%}
 .lgrid .atrib{grid-template-columns:1fr 1fr}
+.lrf .wmbar{background:#0a2463;color:white;margin:-18px -18px 4px;padding:14px 18px}
+.lrf .wmbar h3{margin:5px 0 0;font-size:18px}
+.lrf form{background:#e0ecff;padding:12px;border-left:4px solid #236aca;border-radius:4px}
+.lrf form button,.lgrid .sel{background:#184fa3}
+.lrf input:focus{outline:2px solid #1466d2;outline-offset:1px}
+.lrf [role=status]:not(:empty){padding:10px;background:#e1f3ea;border-radius:5px}
+.lrf [role=status].bad:not(:empty){background:#ffe6df}
 .lrf article{border-top:1px solid #40606a;padding-top:12px}
 .lrf article button{margin:6px 6px 0 0}
-.lrf [role=status]{color:#9bf5d4}
-.lrf .bad[role=status]{color:#ffc4a3}
+.lrf [role=status]{color:#00634e}
+.lrf .bad[role=status]{color:#a32014}
 .lnote p{margin:0;line-height:1.5}
 .lnote button{font:600 15px monospace;border-style:dashed}
 .lnote hr{width:100%;border:0;border-top:1px solid #d6e2e6}
