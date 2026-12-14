@@ -1,7 +1,7 @@
 // Mapa 3D del CEDI (three.js con instancias). La geometría sale de geometria.js y no depende de filtros.
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { crearCaminata } from './caminar.js?v=20261121f';   // versión: obliga al navegador a tomar el archivo nuevo
+import { crearCaminata, crearTrafico } from './caminar.js?v=20261214b';   // versión: obliga al navegador a tomar el archivo nuevo
 import { calificar, CLASES as MEDALLAS } from './calificacion.js';
 import { instalarGuiaGemelo } from './gemelo_guia.js';
 import { claseCob, TAREAS, zonaDestello } from './slotting.js';
@@ -328,7 +328,11 @@ export function crearMapa(E, U) {
       $('#mCaminar').classList.add('activo'); st.leyAntes = st.leyMin; st.leyMin = true; leyenda(); st.grupoRotulos.visible = false;   // leyenda recogida y sin rótulos gigantes de cerca
       st.tour = 0; $('#mTour').classList.remove('activo'); if (st.real) scene.fog = new THREE.Fog(st.presenta ? '#1b2228' : '#aab4ba', 40, 240);   /* bruma: profundidad en los pasillos largos */
       st.caminata = crearCaminata({ THREE, scene, camera, controls, renderer, cont, modelo: st.modelo, inicio, personaje: localStorage.getItem('cedi.personaje') || 'operario',
-        equipos: equiposParq(), lleva: () => !!(st.lab && st.lab.lleva()), guia: guiaLab, alCuadro: (x, y, z) => st.alCuadro && st.alCuadro(x, z), alCambiarEquipo: (t) => { $('#mPersonaje').value = t; },
+        equipos: equiposParq(), lleva: () => !!(st.lab && st.lab.lleva()), guia: guiaLab, trafico: () => st.trafico,
+        alCuadro: (x,y,z,dt,parq,equipo) => {
+          st.trafico?.avanzar(dt,{x,y,z,parq,equipo},areaOk);
+          st.alCuadro?.(x,z);
+        }, alCambiarEquipo: (t) => { $('#mPersonaje').value = t; },
         rotular: () => placasCerca(),   // al caminar, cada vez que cambia el módulo más cercano
         seleccionar: () => { st.aviso = null; const mu = leerMuelle(); if (mu) return mu; const r = renderer.domElement.getBoundingClientRect(), antes = st.seleccion;
           clic({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, caminata: true }); const s = st.seleccion;
@@ -344,6 +348,19 @@ export function crearMapa(E, U) {
           camera.position.set(c.x + Math.sin(a) * R0 * k, h0 * (0.7 + 0.3 * Math.cos(a * 1.3)), c.z + Math.cos(a) * R0 * k); camera.lookAt(c); if (st.presenta) luzSombra(c.x, c.z); renderer.render(scene, camera); gizmo(); requestAnimationFrame(paso); };
         requestAnimationFrame(paso); };
       renderer.domElement.addEventListener('pointerdown', () => { if (st.tour) parar(); }); }
+    const selector = $('#mPersonaje');
+    selector.add(new Option('Apilador eléctrico','apilador'), selector.querySelector('[value="montacargas"]'));
+    const boton = document.createElement('button');
+    boton.type = 'button'; boton.id = 'mTrafico';
+    boton.style.cssText = 'position:absolute;right:10px;bottom:108px;z-index:5;padding:6px 10px;font-size:12px;border:1px solid #bdd1d4;border-radius:16px;box-shadow:0 2px 6px #0002';
+    cont.append(boton);
+    st.simular = localStorage.getItem('cedi.trafico') !== '0' &&
+      (localStorage.getItem('cedi.trafico') === '1' || !matchMedia('(prefers-reduced-motion: reduce)').matches);
+    boton.onclick = () => {
+      st.simular = !st.simular;
+      localStorage.setItem('cedi.trafico',st.simular?'1':'0');
+      reiniciarTrafico(); render();
+    };
     $('#mPresenta').onchange = e => presentar(e.target.checked);
     $('#mCaminar').onclick = () => { if (st.caminata?.activo || !st.modelo) return;
       if (st.colocar) st.empezarCaminata(null); else avisoColocar(true); };
@@ -454,6 +471,35 @@ export function crearMapa(E, U) {
   }
   function liberar(o) { o.traverse(x => { if (x.isInstancedMesh) x.dispose(); if (x.geometry && x.geometry !== PLACA) x.geometry.dispose(); if (x.material) { if (x.material.map && !x.userData.noLiberarMapa) x.material.map.dispose(); x.material.dispose(); } }); }
 
+  function reiniciarTrafico() {
+    clearTimeout(st.reloj);
+    st.trafico?.quitar(); st.trafico = null;
+    const b = $('#mTrafico');
+    if (st.simular && st.modelo.areas.size) {
+      st.trafico = crearTrafico(THREE,scene,st.modelo,st.muelles?.puertas?.length ? equiposParq() : []);
+      st.trafico.avanzar(0,null,areaOk);
+    }
+    const n = st.trafico?.flota.length || 0;
+    b.textContent = !st.simular ? '▷ Activar tráfico simulado' : n ? 'Ⅱ Tráfico simulado · '+n : 'Sin pasillos aptos';
+    b.title = st.simular ? 'Ocultar equipos simulados' : 'Mostrar recorridos ilustrativos por los pasillos';
+    b.setAttribute('aria-pressed',String(st.simular));
+    b.style.background = n ? '#105966' : '#fff'; b.style.color = n ? '#fff' : '#12404f';
+    if (!n) return;
+    let anterior=performance.now();
+    function animar() {
+      const ahora=performance.now(), dt=Math.min(.12,(ahora-anterior)/1000);
+      anterior=ahora;
+      // El recorrido a pie tiene su propio reloj. La vista general no repinta pestañas ocultas.
+      const visible = !document.hidden && cont.clientWidth>0 && !st.caminata?.activo;
+      if (visible) {
+        st.trafico.avanzar(dt,null,areaOk);
+        if (!st.tour && st.trafico.flota.some(q=>q.fig.visible)) render();
+      }
+      st.reloj=setTimeout(animar,visible ? (st.presenta ? 100 : 55) : 400);
+    }
+    animar();
+  }
+
   function reconstruir() {
     construir(); st.placas = [];
     for (const g of st.grupos.values()) { scene.remove(g.grupo); liberar(g.grupo); }
@@ -542,7 +588,7 @@ export function crearMapa(E, U) {
       { const nx = Math.max(1, Math.round(sz.x / 10)), nz = Math.max(1, Math.round(sz.z / 12)), lam = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.07, 0.3), new THREE.MeshBasicMaterial({ color: '#fffbe6', fog: false }), nx * nz), ML = new THREE.Matrix4();   // lámparas colgadas de la cubierta
         for (let i = 0, k = 0; i < nx; i++) for (let j = 0; j < nz; j++) { ML.makeTranslation(c.x - sz.x / 2 + (i + 0.5) * sz.x / nx, H - 1.1, c.z - sz.z / 2 + (j + 0.5) * sz.z / nz); lam.setMatrixAt(k++, ML); } ed.add(lam); }
       st.edificio = ed; scene.add(ed); }
-    dibujarDestellos(); dibujarEjes(); llenarFiltros(); pintar();
+    dibujarDestellos(); dibujarEjes(); llenarFiltros(); pintar(); reiniciarTrafico();
   }
   // Ejes X, Y, Z en el origen de coordenadas (las X y Z de "Ubicar las áreas" se miden desde aquí): X rojo, Y (altura) verde, Z azul
   function dibujarEjes() {
@@ -1009,7 +1055,7 @@ export function crearMapa(E, U) {
 
   // equipos estacionados junto a los muelles, por dentro
   function equiposParq() { const Mu = st.muelles; if (!Mu) return []; const org = st.modelo.origenes[Mu.area], [nx, nz] = Mu.normal;
-    return ['montacargas', 'stockpicker', 'estibador_bordo', 'estibador_pie', 'kart', 'montacargas', 'stockpicker'].map((tipo, i) => { const q = Mu.puertas[Math.min(Mu.puertas.length - 1, i + 1)], [x, , z] = aMundo(org, [q.local[0] - nx * 7, 0, q.local[1] - nz * 7]); return { tipo, x, z }; }); }
+    return ['montacargas', 'stockpicker', 'estibador_bordo', 'estibador_pie', 'kart', 'apilador', 'stockpicker'].map((tipo, i) => { const q = Mu.puertas[Math.min(Mu.puertas.length - 1, i + 1)], [x, , z] = aMundo(org, [q.local[0] - nx * 7, 0, q.local[1] - nz * 7]); return { tipo, x, z }; }); }
   // a dónde lleva la ruta: la siguiente ubicación de la misión
   function guiaLab() { const c = st.lab && st.lab.meta(), u = c ? E.idxUbic.get(c) : null, e = u != null && st.etq ? st.etq.get(u) : null; if (!e) return null;
     const P = st.grupos.get(e[0]).grupo.localToWorld(new THREE.Vector3(e[1], 0, (e[3] + e[4]) / 2)); return { x: P.x, z: P.z, txt: fmtCod(c) }; }
