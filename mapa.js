@@ -1097,7 +1097,7 @@ export function crearMapa(E, U) {
     });
   }
   // a dónde lleva la ruta: la siguiente ubicación de la misión
-  function guiaLab() { const c = st.lab && st.lab.meta(), u = c ? E.idxUbic.get(c) : null, e = u != null && st.etq ? st.etq.get(u) : null; if (!e) return null;
+  function guiaLab() { const c = st.rf?.meta() || (st.lab && st.lab.meta()), u = c ? E.idxUbic.get(c) : null, e = u != null && st.etq ? st.etq.get(u) : null; if (!e) return null;
     const P = st.grupos.get(e[0]).grupo.localToWorld(new THREE.Vector3(e[1], 0, (e[3] + e[4]) / 2)); return { x: P.x, z: P.z, txt: fmtCod(c) }; }
   // el campo pide un muelle: se lee parándose frente a su puerta
   function leerMuelle() { const L = st.lab && st.lab.activo && st.lab.estado, p = L && L.pant === 'tx' && !L.fin ? st.lab.paso() : null; if (!p || p.tipo !== 'txt' || !/muelle/i.test(p.campo + ' ' + (p.ph || '')) || !st.muelles) return null;
