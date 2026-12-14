@@ -1,7 +1,8 @@
+import { instalarRF } from './rf.js';
 // Mapa 3D del CEDI (three.js con instancias). La geometría sale de geometria.js y no depende de filtros.
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { crearCaminata, crearTrafico } from './caminar.js?v=20261214b';   // versión: obliga al navegador a tomar el archivo nuevo
+import { crearCaminata, crearTrafico } from './caminar.js?v=20261214c';   // versión: obliga al navegador a tomar el archivo nuevo
 import { calificar, CLASES as MEDALLAS } from './calificacion.js';
 import { instalarGuiaGemelo } from './gemelo_guia.js';
 import { claseCob, TAREAS, zonaDestello } from './slotting.js';
@@ -42,7 +43,7 @@ const NOM_MOV = ['Movimiento en ≤ 7 días', '8–30 días sin movimiento', '31
 const NOM_MEZ = ['1 referencia', '2–3 referencias', '4–9 referencias', '10 o más referencias'];
 const NOM_OCM = ['< 25% de posiciones con stock', '25–49%', '50–74%', '75–99%', '100% ocupado'];
 const MODOS = ['antig', 'estado', 'sinventa', 'rot', 'venc', 'ocup', 'mov', 'mezcla', 'clase', 'def', 'zona', 'estiba', 'abc', 'conteo', 'medalla', 'cob', 'reab', 'slotw'];
-const SIEMPRE = new Set(['zona', 'estiba', 'conteo', 'medalla', 'slotw']);   // se colorean también las ubicaciones vacías
+const SIEMPRE = new Set(['ocup', 'zona', 'estiba', 'conteo', 'medalla', 'slotw']);   // se colorean también las ubicaciones vacías
 const ABC_K = ['A', 'B', 'C', 'S', 'F', 'P'];
 const ORDEN_Z = ['Picking', 'Picking a todo nivel', 'Modula', 'Reserva', 'Averías', 'Otra / sin zona'];
 const NOM_ABC = { A: 'A · alta frecuencia de picking', B: 'B · media', C: 'C · baja', S: 'Sin venta en 90 días', F: 'Sin fuente de ventas', P: 'Pendiente de clasificación' };
@@ -348,6 +349,10 @@ export function crearMapa(E, U) {
           camera.position.set(c.x + Math.sin(a) * R0 * k, h0 * (0.7 + 0.3 * Math.cos(a * 1.3)), c.z + Math.cos(a) * R0 * k); camera.lookAt(c); if (st.presenta) luzSombra(c.x, c.z); renderer.render(scene, camera); gizmo(); requestAnimationFrame(paso); };
         requestAnimationFrame(paso); };
       renderer.domElement.addEventListener('pointerdown', () => { if (st.tour) parar(); }); }
+    st.rf=instalarRF(E,cont,st,()=>{
+      if(!st.etiquetas){st.etiquetas=true; $('#mEtiquetas').checked=true;}
+      st.vista='ubi'; $('#mVista').value='ubi'; pintar();
+    });
     const selector = $('#mPersonaje');
     selector.add(new Option('Apilador eléctrico','apilador'), selector.querySelector('[value="montacargas"]'));
     const boton = document.createElement('button');
@@ -618,6 +623,12 @@ export function crearMapa(E, U) {
   }
 
   // ---------------------------------------------------------------- color
+  function estadoUbic(u) {
+    const w=E.meta.estados_ubic_wms?.[E.ubic.eu[u]], m=E.meta.estados_maestro?.[E.ubic.em[u]];
+    if ([w,m].some(x=>/error de inventario/i.test(x))) return 'Error de inventario';
+    if (E.ubic.ut?.[u]===0 || [w,m].some(x=>/bloquead|inactiv/i.test(x))) return 'Bloqueado';
+    return w || m;
+  }
   function agregado(us) {  // us: índices de ubicación (E.ubic)
     const g = E.agUbic, r = { u: 0, edad: -1, sinFecha: 0, cat: [0, 0, 0, 0, 0, 0, 0], sinVta: 0, uM: 0, uF: 0, uP: 0, noMaestro: 0, rot: [0, 0, 0, 0, 0], venc: 99999, mov: 99999, nSku: 0, def: us.length, con: 0, eu: null, vd: 0, us, zo: us.length ? E.ubic.zo[us[0]] : null, te: us.length ? E.ubic.te[us[0]] : null, abc: [0, 0, 0, 0, 0, 0] };
     for (const u of us) { if (!g.u[u]) continue; r.u += g.u[u]; if (g.edad[u] > r.edad) r.edad = g.edad[u]; r.sinFecha += g.sinFecha[u]; for (let k = 0; k < 7; k++) r.cat[k] += g.cat[k][u]; r.sinVta += g.sinVta[u]; r.uM += g.uM[u]; r.uF += g.uF[u]; r.uP += g.uP[u]; if (!E.ubic.m[u]) r.noMaestro++; for (let k = 0; k < 5; k++) r.rot[k] += g.rot[k][u]; if (g.venc[u] < r.venc) r.venc = g.venc[u]; r.vd += g.vd[u]; if (g.mov[u] < r.mov) r.mov = g.mov[u]; if (g.nSku[u] > r.nSku) r.nSku = g.nSku[u]; r.con++; r.eu = E.meta.estados_ubic_wms[E.ubic.eu[u]]; if (E.slot) for (let k = 0; k < 6; k++) r.abc[k] += SL(u).ubAbc[k][u]; }
@@ -638,6 +649,10 @@ export function crearMapa(E, U) {
       if (r.us.length === 1) { const u = r.us[0], f = E.ubic.fc[u]; return !E.ubic.m[u] ? C.conteo[4] : !f ? C.conteo[3] : +f.slice(0, 4) >= a ? C.conteo[0] : +f.slice(0, 4) === a - 1 ? C.conteo[1] : C.conteo[2]; }
       const p = r.us.filter(u => E.ubic.fc[u] && +E.ubic.fc[u].slice(0, 4) >= a).length / r.us.length;
       return C.conteoMod[p >= 1 ? 0 : p >= 0.75 ? 1 : p >= 0.5 ? 2 : p > 0 ? 3 : 4]; }
+    if (st.color==='ocup' && st.modo==='ubi') {
+      const estado=estadoUbic(r.us[0]);
+      return C.ocupUb[estado] || (r.u>0 ? C.ocupOtro : C.vacia);
+    }
     if (!r.u) return null;
     if (st.color === 'abc') { let k = 0; for (let i = 1; i < 6; i++) if (r.abc[i] > r.abc[k]) k = i; return C.abc[ABC_K[k]]; }
     if (st.color === 'antig') { if (r.edad < 0) return C.sinFecha; let k = 0; while (k < 4 && r.edad > LIM_EDAD[k]) k++; return C.edad[k]; }
@@ -645,7 +660,7 @@ export function crearMapa(E, U) {
     if (st.color === 'sinventa') { if (r.sinVta > 0) return r.sinVta / r.uM >= 0.5 ? C.svAlto : C.svBajo; if (r.uM > 0) return C.svOk; if (r.uF > 0) return C.sinFuente; return C.pend; }
     if (st.color === 'rot') { if (!r.uM) return r.uF > 0 ? C.sinFuente : C.pend; let k = 0; for (let i = 1; i < 5; i++) if (r.rot[i] > r.rot[k]) k = i; return C.rot[k]; }
     if (st.color === 'venc') { if (r.venc === 99999) return r.vd > 0 ? C.cadDud : C.sinCad; return C.venc[r.venc < 0 ? 0 : r.venc <= 30 ? 1 : r.venc <= 90 ? 2 : r.venc <= 180 ? 3 : 4]; }
-    if (st.color === 'ocup') { if (r.def === 1) return C.ocupUb[r.eu] || C.ocupOtro; const p = r.con / r.def; return C.ocupMod[p >= 1 ? 4 : p >= 0.75 ? 3 : p >= 0.5 ? 2 : p >= 0.25 ? 1 : 0]; }
+    if (st.color === 'ocup') { const p = r.con / r.def; return C.ocupMod[p >= 1 ? 4 : p >= 0.75 ? 3 : p >= 0.5 ? 2 : p >= 0.25 ? 1 : 0]; }
     if (st.color === 'mov') { if (r.mov === 99999) return C.sinFecha; return C.mov[r.mov <= 7 ? 0 : r.mov <= 30 ? 1 : r.mov <= 90 ? 2 : r.mov <= 180 ? 3 : 4]; }
     if (st.color === 'mezcla') return C.mezcla[r.nSku <= 1 ? 0 : r.nSku <= 3 ? 1 : r.nSku <= 9 ? 2 : 3];
     if (st.color === 'clase') return r.uM >= r.uF && r.uM >= r.uP ? C.clase.M : r.uF >= r.uP ? C.clase.F : C.clase.P;
@@ -762,7 +777,7 @@ export function crearMapa(E, U) {
     if (!st.iniciado || !st.modelo) return;
     const F = st.filtros, vis = []; for (let i = 0; i < st.locs.length; i++) if (pasa(st.locs[i])) vis.push(i);
     st.modo = modoDeseado(vis.length);
-    st.pick = []; st.etq = new Map(); const res = st.resaltado ? st.resaltado.set : null;
+    st.pick = []; st.lecturas=[]; st.etq = new Map(); const res = st.resaltado ? st.resaltado.set : null;
     const geo = new THREE.BoxGeometry(1, 1, 1), M = new THREE.Matrix4(), col = new THREE.Color();
     const porArea = new Map(); for (const a of st.grupos.keys()) porArea.set(a, []);
     let nStock = 0, nVac = 0, nMod = 0, recorte = false; const cc = new Map(), suma = (c) => cc.set(c, (cc.get(c) || 0) + 1); let defVis = 0, conVis = 0, uVis = 0;
@@ -773,7 +788,7 @@ export function crearMapa(E, U) {
       const set = new Set(); for (const i of vis) set.add(st.locs[i].mi);
       for (const mi of set) porArea.get(st.mods[mi].m.area).push(mi);
     }
-    const visSet = st.modo === 'mod' && (F.nivel !== '' ) ? new Set(vis) : null;
+    const visSet = st.modo === 'mod' && (F.nivel !== '' || F.zona !== '') ? new Set(vis) : null;
     st.segmentosFantasma = 0; st.contornos = 0; st.chipsDib = 0; st.placasTexto = true; st.placasLejos = []; let chipsTot = 0; const totalUbi = st.modo === 'ubi' ? Math.min(vis.length, LIMITE_OBJETOS) : 0; const modsTot = new Set(vis.map(i => st.locs[i].mi)).size;
     for (const [area, ids] of porArea) {
       const G = st.grupos.get(area); if (G.dinamico) { G.grupo.remove(G.dinamico); liberar(G.dinamico); }
@@ -786,7 +801,7 @@ export function crearMapa(E, U) {
         const con = [], sin = [];
         for (const i of ids) (E.agUbic.u[st.locs[i].u] > 0 ? con : sin).push(i);
         nStock += con.length; nVac += sin.length;
-        const bordes = totalUbi <= LIMITE_CONTORNOS ? [] : null, puntos = st.puntos ? [] : null, chips = st.chips ? [] : null, estibas = [], etq = [];   // puntos oro / plata / bronce en las dos caras del rack
+        const bordes = totalUbi <= LIMITE_CONTORNOS ? [] : null, puntos = st.puntos ? [] : null, chips = st.chips ? [] : null, estibas = [], etq = [], etiquetasRF = [];   // puntos oro / plata / bronce en las dos caras del rack
         const hacer = (lst, mat, tipo) => {
           if (!lst.length) return; const mesh = new THREE.InstancedMesh(geo, mat, lst.length); let k = 0;
           for (const i of lst) {
@@ -802,8 +817,8 @@ export function crearMapa(E, U) {
               for (const [p, q] of ARISTAS) bordes.push(cx + p[0] * hx, cy + p[1] * hy, cz + p[2] * hz, cx + q[0] * hx, cy + q[1] * hy, cz + q[2] * hz); }
             M.makeScale(sx, sV, sz); M.setPosition((b.x0 + b.x1) / 2, yB + sV / 2, (b.z0 + b.z1) / 2); mesh.setMatrixAt(k, M); const tope = yB + sV;
             { const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, yL = b.y0 > 0.3 ? b.y0 - 0.055 : 0.05, wA = Math.min(0.11, sx * 0.3), e = [area, cx, yL, b.z0, b.z1];   // etiqueta de la ubicación: sobre la viga (o a ras de piso)
-              etq.push(cx, yL, Math.min(0.24, dx * 0.7), 0.09, b.z0, b.z1);
-              if (tipo === 'con') { e.push(cx - sx / 2 + wA * 0.7, yB + wA * 0.45, cz - sz / 2, cz + sz / 2); etq.push(e[5], e[6], wA, wA * 0.55, e[7], e[8]); }   // etiqueta del artículo / iLPN: abajo a la izquierda de la carga
+              etiquetasRF.push(l.u+1); etq.push(cx, yL, Math.min(0.24, dx * 0.7), 0.09, b.z0, b.z1);
+              if (tipo === 'con') { e.push(cx - sx / 2 + wA * 0.7, yB + wA * 0.45, cz - sz / 2, cz + sz / 2); etiquetasRF.push(-(l.u+1)); etq.push(e[5], e[6], wA, wA * 0.55, e[7], e[8]); }   // etiqueta del artículo / iLPN: abajo a la izquierda de la carga
               st.etq.set(l.u, e); }
             const enRes = res && res.has(l.u); let c = tipo === 'vac' && !SIEMPRE.has(st.color) ? C.vacia : colorDe(agregado([l.u])) || C.vacia; suma(c);
             if (res) c = enRes ? C.resalte : (tipo === 'vac' ? C.vacia : C.atenuado);
@@ -825,7 +840,7 @@ export function crearMapa(E, U) {
         hacer(sin, new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: st.real && !SIEMPRE.has(st.color) ? 0.10 : 0.28, depthWrite: false }), 'vac');
         if (etq.length) { const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: TEX.barras(), side: THREE.DoubleSide }), etq.length / 3);
           for (let j = 0, q = 0; j < etq.length; j += 6) for (const [z, d] of [[etq[j + 4], -1], [etq[j + 5], 1]]) { M.makeScale(etq[j + 2], etq[j + 3], 1).setPosition(etq[j], etq[j + 1], z + d * 0.003); im.setMatrixAt(q++, M); }
-          im.instanceMatrix.needsUpdate = true; im.userData.etq = true; im.visible = st.etiquetas !== false; dg.add(im); }
+          im.instanceMatrix.needsUpdate = true; im.userData.etq = true; im.visible = st.etiquetas !== false; im.userData.lecturas=etiquetasRF; st.lecturas.push(im); dg.add(im); }
         if (puntos && puntos.length) {   // disco de color con aro oscuro, pegado a cada cara de la ubicación
           // esquina superior derecha vista desde el pasillo: en la cara z1 la derecha es x1 y en la z0 es x0 (un espejo del área lo invierte)
           const og = st.modelo.origenes[area], espejo = !!og.ex !== !!og.ez;
@@ -992,6 +1007,23 @@ export function crearMapa(E, U) {
       if (rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), piso)) return st.empezarCaminata({ x: piso.x, z: piso.z, arriba: false });
       return;
     }
+    if (st.rf?.activo) {
+      const fallo=t=>{st.aviso=t;st.rf.aviso(t);};
+      const hit=rc.intersectObjects(st.lecturas.filter(m=>m.visible),false)[0];
+      if (!hit) return fallo('Apunte al código de barras. Use detalle por ubicación y etiquetas visibles.');
+      const codigo=hit.object.userData.lecturas[Math.floor(hit.instanceId/2)], u=Math.abs(codigo)-1;
+      const frente=rc.intersectObjects(st.pick.filter(m=>!m.material.transparent),false)[0];
+      if(frente && frente.distance+.02<hit.distance) return fallo('Otra carga tapa la etiqueta.');
+      if (e.caminata) {
+        const [x,z]=st.caminata.posicion(), eq=st.caminata.equipo();
+        if(Math.hypot(x-hit.point.x,z-hit.point.z)>6 || hit.point.y<eq.y-.15 || hit.point.y>eq.y+eq.alcance)
+          return fallo('Etiqueta fuera de alcance. Acérquese o ajuste la plataforma.');
+      }
+      const ok=st.rf.leer3D(u,codigo<0);
+      st.aviso=ok?'Lectura RF registrada':'Revise la terminal RF';
+      if(ok && e.caminata) st.caminata.rayo(hit.point);
+      return;
+    }
     const h = rc.intersectObjects(st.pick, false)[0]; if (!h) return;
     const ud = h.object.userData, id = ud.ids[h.instanceId];
     if (ud.tipo === 'ubi') seleccionarUbic(st.locs[id].u); else seleccionarModulo(st.mods[id].m.clave);
@@ -1054,8 +1086,16 @@ export function crearMapa(E, U) {
   }
 
   // equipos estacionados junto a los muelles, por dentro
-  function equiposParq() { const Mu = st.muelles; if (!Mu) return []; const org = st.modelo.origenes[Mu.area], [nx, nz] = Mu.normal;
-    return ['montacargas', 'stockpicker', 'estibador_bordo', 'estibador_pie', 'kart', 'apilador', 'stockpicker'].map((tipo, i) => { const q = Mu.puertas[Math.min(Mu.puertas.length - 1, i + 1)], [x, , z] = aMundo(org, [q.local[0] - nx * 7, 0, q.local[1] - nz * 7]); return { tipo, x, z }; }); }
+  function equiposParq() {
+    const mu=st.muelles; if(!mu?.puertas?.length) return [];
+    const org=st.modelo.origenes[mu.area], [nx,nz]=mu.normal;
+    const tipos=['montacargas','stockpicker','estibador_bordo','estibador_pie','kart','apilador','stockpicker'];
+    return tipos.map((tipo,i)=>{
+      const puerta=mu.puertas[i%mu.puertas.length], fondo=7+Math.floor(i/mu.puertas.length)*4;
+      const [x,,z]=aMundo(org,[puerta.local[0]-nx*fondo,0,puerta.local[1]-nz*fondo]);
+      return {tipo,x,z,yaw:Math.atan2(puerta.mundo[0]-x,puerta.mundo[1]-z)};
+    });
+  }
   // a dónde lleva la ruta: la siguiente ubicación de la misión
   function guiaLab() { const c = st.lab && st.lab.meta(), u = c ? E.idxUbic.get(c) : null, e = u != null && st.etq ? st.etq.get(u) : null; if (!e) return null;
     const P = st.grupos.get(e[0]).grupo.localToWorld(new THREE.Vector3(e[1], 0, (e[3] + e[4]) / 2)); return { x: P.x, z: P.z, txt: fmtCod(c) }; }
@@ -1139,7 +1179,7 @@ export function crearMapa(E, U) {
         case 'sinventa': if (ag.sinVta[u] > 0) add(u, ag.sinVta[u], ag.sinVta[u] >= ag.uM[u] ? 'Todo sin venta' : 'Parte sin venta', `${N(ag.sinVta[u])} u sin venta en ${P.ventanaSinVenta} d`); break;
         case 'rot': if (q > 0 && l.p.nivel <= 2 && ag.uM[u] > 0 && (ag.rot[3][u] + ag.rot[4][u]) >= 0.5 * ag.uM[u]) add(u, ag.rot[3][u] + ag.rot[4][u], ag.rot[4][u] >= ag.rot[3][u] ? 'Sin venta 90 d en nivel bajo' : 'Muy baja rotación en nivel bajo', `Nivel ${l.p.nivelTxt} · ${N(ag.rot[3][u] + ag.rot[4][u])} u de rotación muy baja o nula`); break;
         case 'venc': if (ag.venc[u] <= 90) add(u, 100000 - ag.venc[u], ag.venc[u] < 0 ? 'Vencido' : ag.venc[u] <= 30 ? 'Vence en ≤ 30 d' : 'Vence en 31–90 d', ag.venc[u] < 0 ? `Vencido hace ${N(-ag.venc[u])} d · ${N(ag.qCad[u])} u` : `Vence en ${N(ag.venc[u])} d · ${N(ag.qCad[u])} u`); else if (ag.venc[u] === 99999 && ag.vd[u] > 0) add(u, 1, 'Caducidad a validar', `${N(ag.vd[u])} u con caducidad igual a la recepción`); break;
-        case 'ocup': { const eu = E.meta.estados_ubic_wms[E.ubic.eu[u]]; if (q > 0 && (eu === 'Error de inventario' || eu === 'Bloqueado')) add(u, 1e9 + q, eu, `${N(q)} u en ubicación con ${eu.toLowerCase()}`); else if (!q) add(u, 0, 'Vacía disponible', E.ubic.h[u] ? `${E.ubic.w[u]} × ${E.ubic.l[u]} × ${E.ubic.h[u]} cm` : 'Sin dimensiones en el maestro'); break; }
+        case 'ocup': { const eu = estadoUbic(u); if (eu === 'Error de inventario' || eu === 'Bloqueado') add(u, 1e9 + q, eu, `${N(q)} u en ubicación con ${eu.toLowerCase()}`); else if (!q) add(u, 0, 'Sin stock · validar disponibilidad', E.ubic.h[u] ? `${E.ubic.w[u]} × ${E.ubic.l[u]} × ${E.ubic.h[u]} cm` : 'Sin dimensiones en el maestro'); break; }
         case 'mov': if (q > 0 && ag.mov[u] !== 99999 && ag.mov[u] > 180) add(u, q, 'Inmovilizado > 180 d', `${N(ag.mov[u])} d sin movimiento · ${N(q)} u`); break;
         case 'mezcla': if (ag.nSku[u] >= 4) add(u, ag.nSku[u], ag.nSku[u] >= 10 ? '10 o más referencias' : '4–9 referencias', `${N(ag.nSku[u])} artículos distintos · ${N(q)} u`); break;
         case 'clase': if (ag.uP[u] > 0) add(u, ag.uP[u], 'Pendiente de clasificación', `${N(ag.uP[u])} u de artículos sin contable`); break;
@@ -1479,7 +1519,7 @@ export function crearMapa(E, U) {
       $('#mFantasma').checked = st.fantasma; $('#mFantasma').onchange = e => { st.fantasma = e.target.checked; localStorage.setItem('cedi.fantasma', st.fantasma ? '1' : '0'); for (const G of st.grupos.values()) if (G.fan) G.fan.visible = st.fantasma; render(); };
       $('#mRotulos').checked = st.rotulos; $('#mRotulos').onchange = e => { st.rotulos = e.target.checked; localStorage.setItem('cedi.rotulos', st.rotulos ? '1' : '0'); scene.traverse(o => { if (o.userData.rotulo) o.visible = st.rotulos; }); actualizarRotulos(); };
       $('#mEtiquetas').checked = st.etiquetas; $('#mEtiquetas').onchange = e => { st.etiquetas = e.target.checked; localStorage.setItem('cedi.etiquetas', st.etiquetas ? '1' : '0'); scene.traverse(o => { if (o.userData.etq) o.visible = st.etiquetas; }); render(); };
-      $('#mPersonaje').value = localStorage.getItem('cedi.personaje') || 'operario'; $('#mPersonaje').onchange = e => { localStorage.setItem('cedi.personaje', e.target.value); if (st.caminata?.activo) st.caminata.personaje(e.target.value); e.target.blur(); };
+      $('#mPersonaje').value = localStorage.getItem('cedi.personaje') || 'operario'; $('#mPersonaje').onchange = e => { if(st.caminata?.activo && !st.caminata.personaje(e.target.value)){ e.target.value=st.caminata.equipo().tipo; return; } localStorage.setItem('cedi.personaje',e.target.value); e.target.blur(); };
       const real = $('#mReal');
       if (!$('#mNatural')) real.closest('label').insertAdjacentHTML('afterend',
         '<label class="casilla"><input type="checkbox" id="mNatural"> Colores naturales de carga (indicador en franja y parte superior)</label>');
@@ -1512,7 +1552,7 @@ export function crearMapa(E, U) {
     mostrar, asegurarModelo, st, mostrarLista, actualizarRotulos, listaTrabajo,
     recalificar, resaltarItem: diferir(resaltarItem), irAUbic: diferir(irAUbic), quitarResaltado, seleccionarModulo, seleccionarUbic, buscar, fijarFiltros, pintar, encuadreGeneral,
     refrescarColores: () => { if (st.iniciado) pintar(); },
-    datosNuevos: () => { if (!st.iniciado && st.modelo) { prepararDatos(); construir(); } if (st.iniciado) { prepararDatos(); st.seleccion = null; st.resaltado = null; $('#mResaltado').hidden = true; reconstruir(); } },
+    datosNuevos: () => { st.rf?.reset(); if (!st.iniciado && st.modelo) { prepararDatos(); construir(); } if (st.iniciado) { prepararDatos(); st.seleccion = null; st.resaltado = null; $('#mResaltado').hidden = true; reconstruir(); } },
     fijarLayout: async (l) => { st.layout = { ...LAYOUT_DEFECTO, ...l, areas: { ...(l.areas || {}) }, modulos: { ...(l.modulos || {}) } }; await guardarLayout(); reconstruir(); },
     coords: (cod) => { const p = parseUbic(cod); if (!p || !st.modelo) return null; const b = cajaUbic(st.modelo, cod); return b ? { local: b, mundo: esquinasMundo(st.modelo.origenes[p.area], b) } : null; },
     escena: () => ({ scene, camera, renderer, THREE }),
