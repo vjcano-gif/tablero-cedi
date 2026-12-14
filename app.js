@@ -1,4 +1,5 @@
 // Tablero CEDI: carga del paquete de datos, indicadores por parámetros y vistas conectadas.
+import { laboratorio } from './laboratorio.js';
 import './datos_local.js';   // primero: responde las llamadas /api/* desde este navegador
 import { crearMapa } from './mapa.js';
 import { instalarCarga } from './carga.js';
@@ -1053,12 +1054,14 @@ export async function abrirItem(i) {
 }
 
 // ------------------------------------------------------------------ navegación y arranque
-const VISTAS = { ddmrp: () => E.ddmrp.mostrar(), slotting: vSlotting, resumen: vResumen, acciones: vAcciones, demanda: vDemanda, antiguedad: vAntiguedad, estados: vEstados, fuentes: vFuentes, mapa: () => E.mapa.mostrar() };
+let mostrarLab;
+const VISTAS = { laboratorio: () => mostrarLab(), ddmrp: () => E.ddmrp.mostrar(), slotting: vSlotting, resumen: vResumen, acciones: vAcciones, demanda: vDemanda, antiguedad: vAntiguedad, estados: vEstados, fuentes: vFuentes, mapa: () => E.mapa.mostrar() };
 export function ir(v) {
+  if(v!=='mapa' && E.mapa?.st.caminata?.activo) E.mapa.st.caminata.salir();
   E.vista = v;
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('activa', b.dataset.v === v));
   document.querySelectorAll('.vista').forEach(s => s.hidden = s.id !== 'v-' + v);
-  VISTAS[v]();
+  return VISTAS[v]();
 }
 
 function parametros() {
@@ -1092,12 +1095,17 @@ async function iniciar() {
   catch (e) {
     $('#hEstado').textContent = 'Sin datos';
     $('#aviso').hidden = false; $('#aviso').innerHTML = 'Todavía no hay datos en este navegador. Use <b>Conectar fuentes…</b>: escoja sus archivos o carpetas; se procesan aquí mismo y no se suben a ningún servidor.';
-    CARGA.abrir(); return;
+    mostrarLab=laboratorio(null,esc,ir);
+    document.querySelector('#nav [data-v="laboratorio"]').onclick=()=>ir('laboratorio');
+    if(location.hash==='#laboratorio') ir('laboratorio');
+    else CARGA.abrir();
+    return;
   }
   cabecera(); parametros();
   instalarAyuda(() => E.vista);
   E.ddmrp = crearDDMRP({ E, $, esc, N, nf1, fechaCorta, abrirItem });
   E.mapa = crearMapa(E, { abrirItem, N, nf1, esc, fechaCorta, CLASES, calidad, fraseTarea, reindexar });
+  mostrarLab=laboratorio(E,esc,ir);
   document.querySelectorAll('#nav button').forEach(b => b.onclick = () => ir(b.dataset.v));
   $('#cajonCerrar').onclick = () => $('#cajon').hidden = true;
   document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#cajon').hidden = true; });
