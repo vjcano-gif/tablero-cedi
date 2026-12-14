@@ -86,7 +86,17 @@ export function instalarRF(E,cont,st,detalle) {
   const get=s=>panel.querySelector(s), input=get('input'), msg=get('[role=status]'),modo=get('select'),acciones=get('[data-actions]');
   const abrir=document.createElement('button');abrir.type='button';abrir.textContent='RF · Conteo';
   abrir.style.cssText='position:absolute;z-index:6;bottom:150px;right:10px;background:#123f53;color:white;border-radius:8px;padding:7px 12px';
-  cont.append(abrir);
+  const accesos=document.createElement('div');
+  accesos.style.cssText='position:absolute;z-index:6;bottom:150px;right:10px;display:flex;gap:5px';
+  abrir.style.position='static';
+  accesos.append(abrir);
+  if(st.laboratorio){
+    const lab=document.createElement('button');lab.type='button';lab.textContent='Laboratorio WMS';
+    lab.style.cssText='color:white;background:#007568;border-radius:8px;padding:7px 10px';
+    lab.onclick=()=>{panel.hidden=true;st.laboratorio.volver()};
+    accesos.append(lab);
+  }
+  cont.append(accesos);
   const nombres={ubic:'01 · Escanee ubicación',lpn:'Escanee iLPN',numero:'Número de iLPN',art:'Escanee artículo (SKU)',qty:'Cantidad total en unidades',atrib:'Tipo de inventario y atributos 1–5',fin:'Conteo cerrado'};
   let ses=conteo(E),hist=[],confirmar=false,objetivo=null;
   function boton(t,fn){const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>accion(fn);acciones.append(b);}
@@ -130,7 +140,7 @@ export function instalarRF(E,cont,st,detalle) {
       const motivo=prompt('Código de motivo del centro de distribución');
       if(motivo?.trim()){hist.at(-1).motivo=motivo.trim();mostrarHistorial();return 'Motivo guardado sin ajustar inventario';}
     });
-    if(c.paso==='fin'&&hist.at(-1)?.estado==='Reconteo de supervisor')boton('Practicar reconteo',()=>{
+    if(!st.laboratorio&&c.paso==='fin'&&hist.at(-1)?.estado==='Reconteo de supervisor')boton('Practicar reconteo',()=>{
       const u=c.u;reiniciar();return leer(E.ubic.cod[u]);
     });
     if(st.laboratorio)boton('Laboratorio WMS',()=>{panel.hidden=true;st.laboratorio.volver()});
