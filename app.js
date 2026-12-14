@@ -1105,7 +1105,10 @@ async function iniciar() {
   instalarAyuda(() => E.vista);
   E.ddmrp = crearDDMRP({ E, $, esc, N, nf1, fechaCorta, abrirItem });
   E.mapa = crearMapa(E, { abrirItem, N, nf1, esc, fechaCorta, CLASES, calidad, fraseTarea, reindexar });
-  mostrarLab=laboratorio(E,esc,ir);
+  mostrarLab=laboratorio(E,esc,ir,async()=>{
+    await E.mapa.asegurarModelo();
+    return calidad()?.tareas||[];
+  });
   document.querySelectorAll('#nav button').forEach(b => b.onclick = () => ir(b.dataset.v));
   $('#cajonCerrar').onclick = () => $('#cajon').hidden = true;
   document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#cajon').hidden = true; });
