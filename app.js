@@ -434,6 +434,8 @@ function fraseTarea(t, html = true) {   // la instrucción + avisos del maestro 
     if (ub.pe && ub.pe[u]) av.push(`${U(u)} tiene un movimiento pendiente en el WMS: verificar antes de mover.`);
     if (ub.cp && ub.cp[u]) av.push(`${U(u)} tiene un conteo pendiente: contarla antes de mover.`); }
   if (noAguanta(t)) av.push(`${html ? '<b class="sf">' : ''}Ojo: ${t.capDesp > 0 ? `llena, ${U(t.a)} aguanta ${N(t.cobDesp, nf1)} días (${N(t.capDesp)} u), menos del mínimo de ${E.P.diasCaraMin}: habrá que resurtirla más seguido o buscarle una más grande.` : `según el volumen del artículo en el ERP no cabe ni una unidad en ${U(t.a)}: verificar las medidas del artículo y de la ubicación antes de mover.`}${html ? '</b>' : ''}`);
+  if(t.wips!=null) av.push('Cobertura a capacidad propuesta '+N(t.wips,nf1)+' semanas.'+(t.objetivo?' Meta '+t.objetivo.join('–')+' días.':''));
+  if(t.verificarDatos) av.push('Propuesta pendiente de validar atributos del maestro antes de ejecutar.');
   const extra = av.filter(Boolean); return fraseBase(t, html) + (extra.length ? ' ' + extra.join(' ') : '');
 }
 function fraseBase(t, html = true) {
@@ -519,7 +521,7 @@ function enlazarPolitica() {
 // Slotting por flujo de demanda (prefijo del pedido): los artículos con la demanda de ese flujo y solo las ubicaciones de sus áreas
 function vistaFlujo(n) {
   const F = E.paqFlujos, pi = F.porItem[n], ar = F.areas[n] || {}, dentro = (a) => ar.solo ? ar.solo.includes(a) : !(ar.excepto || []).includes(a);
-  const items = E.items.map((it, i) => ({ ...it, v30: pi.v30[i], v90: pi.v90[i], vprev30: pi.vprev30[i], l30: pi.l30[i], l90: pi.l90[i], cv90: pi.cv90[i] }));
+  const items = E.items.map((it, i) => ({ ...it, v84:pi.v84?.[i],l84:pi.l84?.[i], v30: pi.v30[i], v90: pi.v90[i], vprev30: pi.vprev30[i], l30: pi.l30[i], l90: pi.l90[i], cv90: pi.cv90[i] }));
   const zonas = [...E.meta.zonas]; let io = zonas.indexOf('Otra / sin zona'); if (io < 0) { io = zonas.length; zonas.push('Otra / sin zona'); }
   const fuera = E.ubic.zo.map((z, u) => !dentro(areaDeCod(E.ubic.cod[u])) && ZONAS_PICKING.includes(E.meta.zonas[z]));   // el picking fuera de sus áreas no cuenta; la reserva es de todos
   const zo = E.ubic.zo.map((z, u) => fuera[u] ? io : z);
@@ -642,7 +644,7 @@ function tarjetaResumen(I, C, c, Ah, Q) {
         ['Amarrados y sin venta en 90 días', N(r.wms.sinVenta), 'ocupan una posición fija que no se usa'], [`Máximo del WMS menor a ${E.P.diasCaraMin} días de venta`, N(r.wms.corto), 'se quedan sin stock antes del resurtido: subir el máximo o cambiar de ubicación'],
         ['Con existencia de picking en otra ubicación distinta a la amarrada', N(r.wms.fuera)], ['Amarrados a una ubicación que no es zona de picking', N(r.wms.noPick)]]
         .map(([a, b, c]) => `<tr><td>${a}${c ? `<br><span class="nota-mini">${c}</span>` : ''}</td><td class="num"><b>${b}</b></td></tr>`).join('')}</tbody></table>
-    <div class="nota-mini">El máximo de unidades del reabastecimiento se usa como la capacidad real de esa ubicación para ese artículo. En la lista de abajo, la columna “Slotting WMS” muestra la ubicación amarrada; use el filtro de estado para ver solo las que no cumplen.${E.meta.reabasto && E.meta.reabasto.sin_articulo_en_inventario ? ` ${N(E.meta.reabasto.sin_articulo_en_inventario)} filas del reabastecimiento son de artículos sin existencia hoy en el WMS: no se evalúan.` : ''}${E.paqFlujos ? ' Se cuenta solo lo amarrado en las áreas de este flujo.' : ''}</div>` : `<div class="nota-mini">Para comparar con el slotting que tiene configurado hoy el WMS, conecte el archivo de operaciones de reabastecimiento en “Conectar fuentes”.</div>`}
+    <div class="nota-mini">El máximo de reabastecimiento limita la capacidad. Un saldo superior al máximo se señala como exceso. En la lista de abajo, la columna “Slotting WMS” muestra la ubicación amarrada; use el filtro de estado para ver solo las que no cumplen.${E.meta.reabasto && E.meta.reabasto.sin_articulo_en_inventario ? ` ${N(E.meta.reabasto.sin_articulo_en_inventario)} filas del reabastecimiento son de artículos sin existencia hoy en el WMS: no se evalúan.` : ''}${E.paqFlujos ? ' Se cuenta solo lo amarrado en las áreas de este flujo.' : ''}</div>` : `<div class="nota-mini">Para comparar con el slotting que tiene configurado hoy el WMS, conecte el archivo de operaciones de reabastecimiento en “Conectar fuentes”.</div>`}
     </details>
     <details><summary>¿Cómo se califica cada ubicación (oro, plata, bronce)?</summary><div class="nota-mini">Cada ubicación se califica con dos variables a la vez: <b>la distancia al destello asignado a su área</b> (tercio más cercano, medio o lejano del área) y <b>la ergonomía SST</b> (de la rodilla al hombro es lo mejor). Cerca y buena altura = oro · distancia media = plata · lejos = bronce · la mala altura baja una medalla. A cada clase le toca: A → oro, B → plata, C y sin venta → bronce o reserva.</div></details>
   </div>`;
@@ -800,6 +802,17 @@ async function vSlotting() {
   ${tarjetaPolitica(S)}
   ${selectorFlujo(flujo)}
   <h2 class="separador">1 · ¿Cómo está el slotting hoy?</h2>
+  <div class="tarjeta">
+    <b>Control de slotting · CEREM</b>
+    <p>ABC y demanda diaria de slotting · ${S.art[0]?.ventana===84?'12 semanas de salidas':'90 días de referencia. Vuelva a procesar las salidas con 12 semanas completas para activar el período CEREM.'} Los indicadores históricos de 90 días conservan su período.</p>
+    <div class="kpis mini">${[['Propuestas por verificar',Q.tareas.filter(t=>t.verificarDatos).length],['Tareas retenidas',Q.retenidas.length],['Caras sobre capacidad',S.art.reduce((n,a)=>n+a.caras.filter(f=>!f.est&&f.q>f.cap).length,0)],['Posiciones multi-SKU',S.ub.filter(r=>r.pick&&r.skus.size>1).length]].map(([nombre,n])=>`<div class="kpi"><b>${N(n)}</b><br>${nombre}</div>`).join('')}</div>
+    <details><summary>Ver restricciones, diferencias y datos pendientes</summary>
+    <p>Las propuestas requieren revisión humana. Los atributos de slotting se leen de los maestros. Valide la elegibilidad, la zona de slotting, el seguimiento por LPN, la unidad de demanda, el grupo y las medidas unitarias en centímetros. El ancho, el alto y el largo se evalúan en la orientación registrada.</p>
+    <p>WIPS expresa semanas de demanda que caben en picking. Objetivos de referencia en días · aceites 10–12, llantas 7–14, canastillas 14–56 y zona 06, consumo o aseo 1–3. Las salidas cargadas se usan como aproximación a la demanda de picking.</p>
+    <div class="envoltura-tabla" style="max-height:310px"><table class="tabla compacta"><thead><tr><th>SKU</th><th>Ubicación</th><th>Revisión</th></tr></thead><tbody>
+    ${Q.retenidas.map(t=>`<tr><td>${esc(E.items[t.i].sku)}</td><td>${esc(E.ubic.cod[t.a??t.de]||'—')}</td><td>${esc(t.motivo)}</td></tr>`).join('')}
+    ${S.art.flatMap(a=>a.caras.filter(f=>!f.est&&f.q>f.cap).map(f=>`<tr><td>${esc(E.items[a.idx].sku)}</td><td>${esc(E.ubic.cod[f.u])}</td><td>${N(f.q-f.cap)} unidades sobre capacidad</td></tr>`)).join('')}
+    </tbody></table></div></details></div>
   ${tarjetaResumen(I, Cap, c, Ah, Q)}
   ${tarjetaMedallas(T)}
   <h2 class="separador">2 · ¿Qué hay que hacer?</h2>
@@ -823,7 +836,7 @@ async function vSlotting() {
   ${tarjetaBajada(bajadaPreventiva(EF, S, Q, P))}
   <div class="tarjeta"><h2>Slotting · calidad, cobertura de las posiciones y tareas</h2>
     <div class="nota-mini">Meta: <b>las ubicaciones oro con los artículos A</b> (los que más líneas de pedido generan) y <b>cada posición de picking con tamaño para aguantar al menos ${P.diasCaraMin} días</b> de venta sin resurtir.
-    <b>Cobertura de la posición</b> = unidades que caben (volumen de la ubicación × ${P.aprovecha} % ÷ volumen unitario del ERP; nunca menos de lo que ya tiene guardado) ÷ venta diaria de 90 d. Si el artículo tiene varias caras, se suman.
+    <b>Cobertura de la posición</b> = capacidad limitada por el máximo WMS, las medidas y el empaque, dividida por la salida diaria. Sin máximo se estima por volumen útil al ${P.aprovecha} %. Si el artículo tiene varias caras, se suman.
     Existencias al ${fechaCorta(m.wms.corte)} · ventas al ${fechaCorta(m.ventas.corte)}. Las medallas salen del plano del Gemelo 3D (cercanía ${E.mapa.st.cal && E.mapa.st.cal.origen === 'destello' ? 'a la zona de destelle' : 'a los muelles'} y ergonomía, cada área por separado).</div>
     <div class="nota-mini" style="margin-top:6px">Los días de cobertura, el volumen aprovechable y los demás supuestos se ajustan arriba, en el paso 2.</div></div>
   <div class="kpis">
