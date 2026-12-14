@@ -12,33 +12,44 @@ export function conteo(E,modo='auto') {
       const ds=E.detPorUbic[u].filter(d=>E.det.q[d]>0);
       const reserva=E.ubic.seguimiento?.[u]!=null ? !!E.ubic.seguimiento[u] : E.meta.zonas[E.ubic.zo[u]]==='Reserva';
       const tipo=modo==='auto' ? (reserva?'detalle':'unidad'):modo;
-      if(tipo!=='unidad' && ds.some(d=>!E.det.l?.[d])) error('Faltan iLPN en el archivo. Use conteo por artículo.');
+      if(!['unidad','cada'].includes(tipo) && ds.some(d=>!E.det.l?.[d])) error('Faltan iLPN en la fuente. Valide el archivo de reserva.');
       c.u=u; c.modo=tipo;
       for(const d of ds){
-        const sku=E.items[E.det.i[d]].sku,l=tipo==='unidad'?'':E.det.l[d], k=clave(l,sku);
+        const sku=E.items[E.det.i[d]].sku,l=['unidad','cada'].includes(tipo)?'':E.det.l[d], k=clave(l,sku);
         if(l)c.lpn.add(l);
         c.esperado.set(k,(c.esperado.get(k)||0)+E.det.q[d]);
       }
-      c.paso=tipo==='unidad'?'art':tipo==='numero'?'numero':'lpn';
+      c.paso=['unidad','cada'].includes(tipo)?'art':tipo==='numero'?'numero':'lpn';
     }else if(c.paso==='numero'){
       if(!/^\d+$/.test(v)||!Number.isSafeInteger(+v)) error('Ingrese un número entero');
       if(+v!==c.lpn.size){c.modo='placas';c.paso='lpn';return 'Diferencia en cantidad. Verifique cada iLPN.'}
       c.paso='fin'; c.numero=+v;
     }else if(c.paso==='lpn'){
-      if(!c.lpn.has(v)) error('iLPN ajeno o nuevo. Verifique con el supervisor.');
+      if(!c.lpn.has(v)){
+        if(E.idxUbic.has(v)||E.items.some(it=>it.sku===v||it.ean===v))error('Lea la placa iLPN, no la ubicación ni el artículo');
+        if(c.modo!=='placas'||E.det.l?.includes(v))error('iLPN ajeno o nuevo. Verifique con el supervisor.');
+        if(c.vistos.has(v))error('iLPN ya registrado');
+        c.l=v;c.nuevo=true;c.vistos.add(v);c.paso='art';
+        return 'Nuevo iLPN · Verifique la placa y capture el contenido';
+      }
       if(c.vistos.has(v)) error('iLPN ya registrado');
       c.l=v;c.vistos.add(v);
       if(c.modo==='detalle') c.paso='art';
     }else if(c.paso==='art'){
-      const candidatos=new Set(E.detPorUbic[c.u].filter(d=>!c.l||E.det.l[d]===c.l).map(d=>E.items[E.det.i[d]]).filter(it=>it.sku===v||it.ean===v).map(it=>it.sku));
+      const candidatos=new Set((c.nuevo?E.items:E.detPorUbic[c.u].filter(d=>!c.l||E.det.l[d]===c.l).map(d=>E.items[E.det.i[d]])).filter(it=>it.sku===v||it.ean===v).map(it=>it.sku));
       if(candidatos.size>1)error('Código ambiguo. Verifique el maestro.');
       const sku=[...candidatos][0], k=clave(c.l,sku);
-      if(!c.esperado.has(k)) error('Artículo ajeno a esta ubicación o iLPN. Verifique la etiqueta.');
+      if(c.nuevo&&!sku)error('Artículo desconocido en el maestro');
+      if(c.modo==='cada'&&c.esperado.has(k)){
+        const q=(c.leido.get(k)?.q||0)+1;
+        c.leido.set(k,{q});return sku+' · '+q+' unidades escaneadas';
+      }
+      if(!c.nuevo&&!c.esperado.has(k)) error('Artículo ajeno a esta ubicación o iLPN. Verifique la etiqueta.');
       if(c.leido.has(k)) error('SKU ya contado. Ingrese el total en una sola línea.');
       c.sku=sku;c.paso='qty';
     }else if(c.paso==='qty'){
       if(!/^\d+$/.test(v)||!Number.isSafeInteger(+v)) error('Cantidad inválida. Use unidades enteras.');
-      c.cantidad=+v;c.paso='atrib';
+      if(c.nuevo&&!+v)error('Indique unidades para el nuevo iLPN');c.cantidad=+v;c.paso='atrib';
     }else if(c.paso==='atrib'){
       const campos=v.split('/').map(x=>x.trim());
       if(campos.length>6)error('Se admite el tipo y hasta cinco atributos');
@@ -49,7 +60,7 @@ export function conteo(E,modo='auto') {
   }
   function finLpn(){
     if(c.paso!=='art'||!c.l||![...c.leido.keys()].some(k=>JSON.parse(k)[0]===c.l))error('Falta contar el contenido del iLPN');
-    c.l='';c.paso='lpn';
+    c.nuevo=false;c.l='';c.paso='lpn';
   }
   function cerrar(){
     if(c.paso==='art'&&c.l)error('Finalice el iLPN antes de cerrar');
@@ -60,7 +71,10 @@ export function conteo(E,modo='auto') {
       filas.push({lpn,sku,sistema,fisico,delta,atributos,reconteo:Math.abs(delta)*100>sistema*5});
     }
     if(c.modo==='numero')fila('','Total iLPN',c.lpn.size,c.numero);
-    else if(c.modo==='placas')for(const l of c.lpn)fila(l,'',1,+c.vistos.has(l));
+    else if(c.modo==='placas'){
+      for(const l of c.lpn)fila(l,'',1,+c.vistos.has(l));
+      for(const [k,p] of c.leido)fila(...JSON.parse(k),0,p.q,p.atributos);
+    }
     else for(const [k,q] of c.esperado){const p=c.leido.get(k);fila(...JSON.parse(k),q,p?.q??0,p?.atributos);}
     c.paso='fin';
     return {ubicacion:E.ubic.cod[c.u],modo:c.modo,fecha:new Date().toISOString(),filas,
@@ -73,10 +87,10 @@ export function instalarRF(E,cont,st,detalle) {
   const panel=document.createElement('section');
   panel.style.cssText='position:absolute;z-index:9;right:8px;top:52px;width:min(302px,94%);max-height:calc(100% - 64px);overflow:auto;border:4px solid #193340;border-radius:15px;background:#f3f7fa;color:#163643;box-shadow:0 9px 28px #09213342;font:13px system-ui';
   panel.hidden=true;
-  panel.innerHTML=`<header style="background:#193340;color:white;padding:8px;display:flex;align-items:center;justify-content:space-between"><b>RF · Conteo cíclico</b><button type="button" data-hide>Ocultar</button></header>
+  panel.innerHTML=`<header style="background:#0a2463;color:white;padding:8px;display:flex;align-items:center;justify-content:space-between"><b>WM Mobile · Cycle Count</b><button type="button" data-hide>Ocultar</button></header>
   <div style="padding:10px;display:grid;gap:8px">
   <small>PRÁCTICA LOCAL · Sin ajustes al inventario</small>
-  <select aria-label="Método de conteo"><option value="auto">Según zona · automático</option><option value="unidad">Picking · artículo y unidades</option><option value="detalle">Reserva · detalle por iLPN</option><option value="placas">Reserva · escanear iLPN</option><option value="numero">Reserva · cantidad de iLPN</option></select>
+  <select aria-label="Método de conteo"><option value="auto">Según zona · automático</option><option value="unidad">Picking · artículo y unidades</option><option value="cada">Picking · cada unidad</option><option value="detalle">Reserva · detalle por iLPN</option><option value="placas">Reserva · escanear iLPN</option><option value="numero">Reserva · cantidad de iLPN</option></select>
   <b data-dir style="overflow-wrap:anywhere"></b><label style="display:grid;gap:5px"><strong></strong><input type="text" autocomplete="off" style="font:600 17px monospace;padding:9px;width:100%;box-sizing:border-box" placeholder="Lectura + Enter"></label>
   <div role="status" style="padding:8px;background:#dfedf1;overflow-wrap:anywhere"></div>
   <div data-actions style="display:flex;flex-wrap:wrap;gap:5px"></div>
@@ -109,7 +123,7 @@ export function instalarRF(E,cont,st,detalle) {
     input.placeholder=c.paso==='atrib'?'Tipo / A1 / A2 / A3 / A4 / A5':'Lectura + Enter';
     acciones.replaceChildren();
     if(c.paso==='ubic' && E.ubic.cp?.some(Boolean))boton('Tomar pendiente',()=>{
-      const hechas=new Set(hist.filter(h=>h.modo).map(h=>h.ubicacion));
+      const hechas=new Set([...hist.filter(h=>h.modo).map(h=>h.ubicacion),...(st.laboratorio?.hechas()||[])]);
       const u=E.ubic.cp.findIndex((x,i)=>x&&!hechas.has(E.ubic.cod[i]));
       if(u<0)return 'Sin pendientes en este archivo';
       objetivo=u;return 'Confirme la ubicación indicada con una lectura.';
@@ -122,7 +136,7 @@ export function instalarRF(E,cont,st,detalle) {
       hist.push({ubicacion:E.ubic.cod[c.u],fecha:new Date().toISOString(),estado:'Novedad · '+motivo.trim(),filas:[]});
       mostrarHistorial();return 'Novedad registrada en la bitácora';
     });
-    if(c.leido.size && ['art','lpn'].includes(c.paso))boton('Corregir última línea',()=>{
+    if(c.modo!=='cada'&&c.modo!=='placas'&&c.leido.size && ['art','lpn'].includes(c.paso))boton('Corregir última línea',()=>{
       const k=[...c.leido.keys()].at(-1);const [l,sku]=JSON.parse(k);
       if(c.l && c.l!==l)c.vistos.delete(c.l);
       c.l=l;c.sku=sku;c.paso='qty';c.leido.delete(k);confirmar=false;input.value='';return 'Ingrese la cantidad corregida';
@@ -150,7 +164,7 @@ export function instalarRF(E,cont,st,detalle) {
     get('span').textContent=hist.length;
   }
   function guardar(){
-    const r=ses.cerrar();hist.push(r);st.laboratorio?.registrar(r);
+    const r=ses.cerrar();r.origen=objetivo!=null?'Select Task':'Mobile Cycle Count';hist.push(r);st.laboratorio?.registrar(r);
     mostrarHistorial();
     return r.estado+' · '+r.filas.filter(f=>f.delta).length+' diferencias';
   }
@@ -160,6 +174,15 @@ export function instalarRF(E,cont,st,detalle) {
   function reiniciar(){objetivo=null;ses=conteo(E,modo.value);input.value='';confirmar=false}
   function leer(v){
     confirmar=false;
+    if(ses.c.paso==='ubic'){
+      const id=E.idxUbic.get(v.trim())??E.idxUbic.get(v.trim().replaceAll('-',''));
+      if(id!=null&&st.laboratorio?.bloqueada(id))throw Error('Captura abierta o diferencia en revisión. Consulte Laboratorio WMS.');
+      const u=E.idxUbic.get(v.trim())??E.idxUbic.get(v.trim().replaceAll('-',''));
+      if(u!=null&&modo.value!=='auto'){
+        const reserva=E.ubic.seguimiento?.[u]!=null?!!E.ubic.seguimiento[u]:E.meta.zonas[E.ubic.zo[u]]==='Reserva';
+        if(reserva===['unidad','cada'].includes(modo.value))throw Error('Método incompatible con la ubicación');
+      }
+    }
     if(ses.c.paso==='ubic' && objetivo!=null && String(v).trim()!==E.ubic.cod[objetivo] &&
       !(/^\d\d(-\d\d){4}$/.test(v)&&v.replaceAll('-','')===E.ubic.cod[objetivo]))throw Error('Ubicación distinta de la tarea pendiente');
     const r=ses.leer(v);input.value='';
@@ -181,6 +204,7 @@ export function instalarRF(E,cont,st,detalle) {
       if(ses.c.u!=null&&ses.c.paso!=='fin'&&!confirm('¿Reemplazar la captura RF en curso?'))return;
       modo.value=tipo;reiniciar();objetivo=u;msg.textContent='Confirme la ubicación de la tarea';abrir.onclick();
     },
+    enCurso(){return ses.c.paso==='fin'?null:ses.c.u},
     meta(){return panel.hidden||objetivo==null||ses.c.paso==='fin'?null:E.ubic.cod[objetivo]},
     get activo(){return !panel.hidden},
     reset(){reiniciar();hist=[];get('pre').textContent='';msg.textContent='';panel.hidden=true},
@@ -188,6 +212,7 @@ export function instalarRF(E,cont,st,detalle) {
       return accion(()=>{
         const c=ses.c;
         if(c.paso==='ubic'&&!carga)return leer(E.ubic.cod[u]);
+        if(c.nuevo)throw Error('Use el lector para identificar el contenido del nuevo iLPN');
         if(c.u!==u||!carga||!['art','lpn'].includes(c.paso))throw Error('Etiqueta incorrecta. '+nombres[c.paso]);
         const codigos=new Set(E.detPorUbic[u].filter(d=>E.det.q[d]>0&&(!c.l||c.paso==='lpn'||E.det.l[d]===c.l)).map(d=>c.paso==='lpn'?E.det.l[d]:E.items[E.det.i[d]].sku));
         if(codigos.size!==1) throw Error('Carga mixta. Escanee el código individual con el lector.');
