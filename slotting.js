@@ -127,7 +127,7 @@ export function calcularSlotting(E, Pin = {}) {
     const pct=100*acum/totL;
     abc[it.idx]=pct<P.abcA?'A':pct<P.abcB?'B':'C'; acum+=hits(it);
   }
-  for (const it of E.items) if (!abc[it.idx]) abc[it.idx] = it.clase === 'F' ? 'F' : it.clase === 'P' ? 'P' : 'S';
+  for (const it of E.items) if (!abc[it.idx]) abc[it.idx] = it.clase === 'P' ? 'P' : it.clase === 'F' || it.v90==null || E.meta.ventas?.disponible===false ? 'F' : 'S';
   // artículos nuevos: sin historia suficiente, se ubican según la regla del usuario (como piso: si su venta ya da una clase mejor, se queda con esa)
   const corte = E.meta && E.meta.wms ? E.meta.wms.corte : null, rango = { A: 1, B: 2, C: 3, S: 4 }, nuevos = new Set();
   const esNuevo = (it) => { if (!(P.nuevoDias > 0)) return false;
@@ -348,7 +348,7 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
 
   // 1) A sin ninguna cara oro → ubicación oro vacía de su área que aguante el mínimo; si no hay, intercambio con una oro ocupada por C / sin venta
   for (const a of AB) {
-    if (a.abc !== 'A' || !a.caras.length || (a.qPick===0 && a.resQ>0)) continue; const it = E.items[a.idx];
+    if (a.abc !== 'A' || !a.caras.length || a.qPick===0) continue; const it = E.items[a.idx];
     const meds = a.caras.map(c => med[c.u]).filter(m => m > 0); if (!meds.length) continue; const mejor = Math.min(...meds); if (mejor === 1) continue;
     const cara = a.caras.reduce((p, c) => c.q > p.q ? c : p), ar = area[cara.u], fam = familia(ub[cara.u].zona), volMin = ub[cara.u].volCm3 || 0;
     const need = Math.max(cara.q, Math.ceil((a.media || 0) * (objetivoWips(it,E.ubic.zonaSlot?.[cara.u])?.[0]??minD)) - (a.capPick - cara.cap));
@@ -369,7 +369,7 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     const enMapa = a.caras.filter(c => med[c.u] > 0); if (!enMapa.length) continue;
     const cara = enMapa.reduce((p, c) => c.cap < p.cap ? c : p), ar = area[cara.u], fam = familia(ub[cara.u].zona);
     const need = Math.max(cara.q, Math.ceil(a.media * minimo) - (a.capPick - cara.cap)), mAct = med[cara.u] || 3, base = a.abc === 'A' ? 80 : 70;
-    if (it.vol_u > 0) {
+    if (it.vol_u > 0 || (it.ancho_cm>0 && it.largo_cm>0 && it.alto_cm>0)) {
       let dest = buscar(vac.get(ar), it, { maxMed: mAct, minCap: need, fam }), nota = '';
       if (dest == null) { dest = buscar(vac.get(ar), it, { maxMed: 3, minCap: need, fam }); if (dest != null) nota = 'La ubicación vacía que aguanta el mínimo tiene peor medalla: valore abrir otra cara en su lugar.'; }
       if (dest == null) nota = 'No hay ubicación vacía en el área ' + ar + ' con capacidad para ' + minimo + ' días: abrir otra cara de picking o programar ' + a.resurt.toFixed(1) + ' resurtidos al día.';
@@ -446,6 +446,7 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     const descartar=motivo=>{retenidas.push({...t,motivo});return false};
     if(!mueve)return true;
     if(o && bloqueada(E,t.de))return descartar('Origen bloqueado o con trabajo pendiente');
+    if(o?.pick && !compatible(E,o,it))return descartar('Origen fuera del alcance de slotting');
     if(o?.pick && o.q>0 && (o.skus.size>1 || (t.q>0 && (o.disponible?.get(t.i)||0)<t.q)))return descartar('Origen con varios artículos o saldo no disponible');
     if(o?.zona==='Modula' && t.a!=null && t.a!==t.de && t.tipo!=='RESURTIR')return descartar('Reslotting de Modula fuera de alcance');
     if(r && (!compatible(E,r,it)|| !E.ubic.m[t.a] || r.reabAgot || r.reab?.size>1))return descartar('Destino o unidad de demanda incompatible');
@@ -604,7 +605,7 @@ export function bajadaPreventiva(E, S, Q, Pin = {}) {
  * de los que hay en picking que las recibe. Compara con la ubicación que tiene hoy (la cara con más unidades). */
 export function tamanoSugerido(E, S, Pin = {}) {
   const P = { ...P_SLOT, ...S.P, ...Pin }, f = P.aprovecha / 100;
-  const tam = new Map(); for (const r of S.ub) if (r.pick && r.enPlano && r.volCm3) { const k = Math.round(r.volCm3); const t = tam.get(k) || { vol: k, total: 0, libres: 0 }; t.total++; if (!r.q) t.libres++; tam.set(k, t); }
+  const tam = new Map(); for (const r of S.ub) if (r.pick && r.enPlano && r.volCm3 && !bloqueada(E,r.u) && E.ubic.elegible?.[r.u]!==0 && E.ubic.seguimiento?.[r.u]!==1) { const k = Math.round(r.volCm3); const t = tam.get(k) || { vol: k, total: 0, libres: 0 }; t.total++; if (!r.q && !r.asig && !r.reab && !r.reabAgot) t.libres++; tam.set(k, t); }
   const tamanos = [...tam.values()].sort((a, b) => a.vol - b.vol), filas = [], cuenta = { pequena: 0, adecuada: 0, grande: 0, sinDato: 0 };
   for (const a of S.art) {
     const it = E.items[a.idx]; if (!(a.media > 0) || !a.caras.length) continue;
