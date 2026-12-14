@@ -50,6 +50,45 @@ export function obstaculos(modelo) {
 }
 
 // Punto libre más cercano a (x, z), buscando en espiral (para no aparecer dentro de un rack).
+// Envolvente del equipo y las horquillas en metros, con el frente en +Z.
+const medidasEquipo={
+  montacargas:[.63,1.11,2.14,2.56],stockpicker:[.51,1.12,2.04,2.76],
+  apilador:[.51,.4,2.2,2.15],estibador_pie:[.51,.4,2.2,1.85],
+  estibador_bordo:[.51,.45,2,2.05],kart:[.36,.4,1.12,1.85],moto:[.36,1,1,1.9]
+};
+export function cabeEquipo(obs,tipo,x,z,yaw,elev=0){
+  const m=medidasEquipo[tipo]; if(!m)return !obs.choca(x,z);
+  const [w,back,front,h]=m, sx=Math.sin(yaw),sz=Math.cos(yaw);
+  const medio=(front-back)/2,l=(front+back)/2;
+  const cx=x+sx*medio,cz=z+sz*medio;
+  const wx=Math.abs(sx)*l+Math.abs(sz)*w,wz=Math.abs(sz)*l+Math.abs(sx)*w;
+  const alto=Math.max(h,elev+(tipo==='stockpicker'?2.1:1.35));
+  function toca(c){
+    const a=(c.x1-c.x0)/2,b=(c.z1-c.z0)/2,dx=(c.x0+c.x1)/2-cx,dz=(c.z0+c.z1)/2-cz;
+    return Math.abs(dx)<wx+a && Math.abs(dz)<wz+b &&
+      Math.abs(dx*sx+dz*sz)<l+a*Math.abs(sx)+b*Math.abs(sz) &&
+      Math.abs(dx*sz-dz*sx)<w+a*Math.abs(sz)+b*Math.abs(sx);
+  }
+  for(const c of obs.cerca(cx,cz,Math.max(wx,wz))) if(toca(c))return false;
+  if(obs.tuneles.some(c=>c.libre<alto && toca(c)))return false;
+  for(const d of [-back,medio,front]) {
+    const px=x+sx*d,pz=z+sz*d;
+    if(obs.pisoEn(px,pz,0)?.escalera || (obs.enPlaca(px,pz)&&alto>obs.altoMezanine))return false;
+  }
+  return true;
+}
+export function estacionamiento(obs,equipos){
+  const lista=[];
+  for(const eq of equipos){
+    let sitio;
+    for(let i=0;i<=20&&!sitio;i++)for(let j=0;j<(i?16:1);j++){
+      const a=j*Math.PI/8,x=eq.x+i*.5*Math.cos(a),z=eq.z+i*.5*Math.sin(a);
+      if(lista.every(p=>Math.hypot(x-p.x,z-p.z)>4.5)&&cabeEquipo(obs,eq.tipo,x,z,eq.yaw||0)){sitio={...eq,x,z};break;}
+    }
+    if(sitio)lista.push(sitio);
+  }
+  return lista;
+}
 export function puntoLibre(obs, x, z, arriba = false) {
   const libre = (px, pz) => !obs.choca(px, pz, arriba) && (!arriba || (obs.pisoEn(px, pz, obs.altoMezanine) || {}).arriba);
   if (libre(x, z)) return [x, z];
@@ -260,16 +299,18 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   // equipos estacionados: se sube y se baja con E
   const parq = [];
   const estacionar = (tipo, px, pz, pyaw) => { const f = crearPersonaje(THREE, tipo), u = f.userData; if (u.piloto) u.piloto.visible = false; else if (!u.vehiculo) u.cuerpo.visible = false; if (u.carga) u.carga.visible = false; f.position.set(px, 0, pz); f.rotation.y = pyaw; scene.add(f); parq.push({ tipo, f, x: px, z: pz }); };
-  for (const q of equipos) { const [px, pz] = puntoLibre(obs, q.x, q.z); estacionar(q.tipo, px, pz, q.yaw || 0); }
+  for (const q of estacionamiento(obs,equipos)) estacionar(q.tipo,q.x,q.z,q.yaw || 0);
   const cercaEq = () => { let m = null, dm = 3.2; for (const q of parq) { const d = Math.hypot(q.x - x, q.z - z); if (d < dm) { dm = d; m = q; } } return m; };
   const subirBajar = () => { if (man) return;
     if (!EQUIPOS.includes(tipoAct)) { const q = cercaEq(); if (!q) return avisar('No hay un equipo al lado: vaya a la zona de equipos (cuadros naranja del mapa) y pulse E junto a uno');
-      scene.remove(q.f); liberar(q.f); parq.splice(parq.indexOf(q), 1); x = q.x; z = q.z; yaw = q.f.rotation.y; poner(q.tipo); avisar('Subió a: ' + PERSONAJES[q.tipo]); }
+      scene.remove(q.f); liberar(q.f); parq.splice(parq.indexOf(q), 1); x = q.x; z = q.z; yaw = rumbo = q.f.rotation.y; poner(q.tipo); avisar('Subió a: ' + PERSONAJES[q.tipo]); }
     else { if (elev > 0.4) return avisar('Baje primero las horquillas o la plataforma (tecla C)'); if (lleva?.()) return avisar('Lleva una estiba en el equipo: deposítela antes de bajarse');
       const sy = Math.sin(yaw), cy = Math.cos(yaw); estacionar(tipoAct, x, z, yaw); [x, z] = puntoLibre(obs, x + cy * 1.3, z - sy * 1.3); poner('operario'); avisar('Bajó del equipo'); }
     op.visible = !primera; alCambiarEquipo?.(tipoAct); };
   // maniobra de horquillas: suben a la altura pedida, se hace la lectura y vuelven a la altura de viaje
-  const maniobra = (h, fn) => { const u = op.userData; if (!u.horq || !u.sube) return fn(); man = { h: Math.max(0, Math.min(u.sube, h)), fn, fase: 0, t: 0 }; };
+  const maniobra = (h, fn) => { const u = op.userData; if (!u.horq || !u.sube) return fn();
+    if(h>u.sube || !cabeEquipo(obs,tipoAct,x,z,yaw,h))return avisar('Altura o espacio insuficiente.');
+    man = { h: Math.max(0, Math.min(u.sube, h)), fn, fase: 0, t: 0 }; };
   // rejilla con lo que estorba en planta baja (se arma una vez): sirve a la ruta guiada y al mapa pequeño
   const R = (() => { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const c of [...obs.cajas, ...obs.tuneles]) { x0 = Math.min(x0, c.x0); x1 = Math.max(x1, c.x1); z0 = Math.min(z0, c.z0); z1 = Math.max(z1, c.z1); }
     x0 -= 6; z0 -= 6; x1 += 6; z1 += 6; const P = (x1 - x0) * (z1 - z0) > 400000 ? 1 : 0.5, nx = Math.ceil((x1 - x0) / P), nz = Math.ceil((z1 - z0) / P), g = new Uint8Array(nx * nz);
@@ -305,6 +346,10 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   else [x, z] = puntoLibre(obs, controls.target.x, controls.target.z);
   { const v = camera.position.clone().sub(controls.target); yaw = Math.atan2(-v.x, -v.z); }
 
+  if(medidasEquipo[tipoAct] && (arriba || !cabeEquipo(obs,tipoAct,x,z,yaw))) {
+    poner('operario');alCambiarEquipo?.('operario');avisar('Sin espacio para ese equipo. Inicia a pie.');
+  }
+  let rumbo=yaw;
   // Control táctil independiente de la mirada: un dedo dirige, el otro mueve la cámara.
   const barra = hud.querySelector('.hud-barra');
   barra.style.flexWrap = 'wrap'; barra.style.justifyContent = 'center';
@@ -330,6 +375,7 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
     pomo.style.transform='translate('+lateral*34+'px,'+(-avance*34)+'px)';
   };
   const soltarPad = () => { dedo=null; lateral=avance=0; pomo.style.transform=''; };
+  const enfocar=e=>{if(/^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName))reposo()};
   const reposo = () => { teclas.clear(); soltarPad(); mirada=null; };
   const mirar = e => {
     if (e.pointerId!==mirada?.id) return;
@@ -357,13 +403,14 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   }
   const onKey = (e) => {
     if (!activo) return;
+    if(e.type==='keyup')teclas.delete(e.code);
     if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;   // se está digitando en la terminal del laboratorio
     if (e.type === 'keydown' && e.key === 'Escape' && document.pointerLockElement !== renderer.domElement) { salir(); return; }
     if (e.type === 'keydown' && !e.repeat && e.code === 'KeyV') cambiarVista();
     if (/^Digit[1-6]$/.test(e.code) || ['KeyF', 'KeyV', 'KeyE', 'KeyH', 'KeyM'].includes(e.code)) { e.preventDefault(); e.stopPropagation(); }
     if (e.type === 'keydown' && !e.repeat) { if (e.code === 'KeyE') subirBajar(); else if (e.code === 'KeyH') verAyuda(ayuda.hidden); else if (e.code === 'KeyM') mini.hidden = !mini.hidden; }
     if (e.type === 'keydown' && /^Digit[1-6]$/.test(e.code)) fijarRitmo(+e.code.slice(5) - 1);
-    if (e.type === 'keydown' && e.code === 'KeyF') elegir();
+    if (e.type === 'keydown' && !e.repeat && e.code === 'KeyF') elegir();
     if (e.type === 'keydown' && (e.key === '+' || e.key === '-' || e.code === 'NumpadAdd' || e.code === 'NumpadSubtract')) zoom(e.key === '+' || e.code === 'NumpadAdd' ? -0.8 : 0.8);
     const k = e.code; if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space', 'KeyC'].includes(k)) {
       e.preventDefault(); e.stopPropagation(); if (e.type === 'keydown') teclas.add(k); else teclas.delete(k); }
@@ -384,11 +431,22 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   let ultimoDonde = '';
   function cuadro(t) {
     if (!activo) return;
-    const dt = Math.min(0.05, (t - (t0 || t)) / 1000); t0 = t;
+    const dt = Math.min(0.15, (t - (t0 || t)) / 1000); t0 = t;
     const f = avance + (teclas.has('KeyW') || teclas.has('ArrowUp') ? 1 : 0) - (teclas.has('KeyS') || teclas.has('ArrowDown') ? 1 : 0);
-    const l = lateral + (teclas.has('KeyD') ? 1 : 0) - (teclas.has('KeyA') ? 1 : 0);
-    const giro = (teclas.has('ArrowLeft') ? 1 : 0) - (teclas.has('ArrowRight') ? 1 : 0);
+    const lado = lateral + (teclas.has('KeyD') ? 1 : 0) - (teclas.has('KeyA') ? 1 : 0);
+    const conduce=!!medidasEquipo[tipoAct], l=conduce?0:lado;
+    const giro = (conduce?-lado:0) + (teclas.has('ArrowLeft') ? 1 : 0) - (teclas.has('ArrowRight') ? 1 : 0);
     yaw += giro * 1.8 * dt;
+    if(conduce){
+      const delta=Math.max(-1.9*dt,Math.min(1.9*dt,yaw-rumbo));
+      yaw=rumbo;
+      if(!man) for(let i=1,n=Math.ceil(Math.abs(delta)/.035);i<=n;i++){
+        const a=rumbo+i*delta/n;
+        if(!cabeEquipo(obs,tipoAct,x,z,a,elev))break;
+        yaw=a;
+      }
+    }
+    rumbo=yaw;
     retic.classList.toggle('activa', document.pointerLockElement === renderer.domElement);
     const U0 = op.userData, v = (teclas.has('ShiftLeft') || teclas.has('ShiftRight') ? VEL_CORRER : VEL) * RITMOS[ritmo] * (U0.vel || 1) * (elev > 0.5 ? 0.35 : 1) * dt, sy = Math.sin(yaw), cy = Math.cos(yaw);
     const paso = v / Math.max(1,Math.hypot(f,l)), antesX=x, antesZ=z;
@@ -397,7 +455,16 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
       alt = Math.max(0, Math.min(45, alt + ((teclas.has('Space') ? 1 : 0) - (teclas.has('KeyC') ? 1 : 0)) * 4 * RITMOS[ritmo] * dt));
       if (alt > 0.05) { const nx = x + dx, nz = z + dz; if (anda && (alt > 13.5 || !obs.choca(nx, nz, false))) { x = nx; z = nz; } if (alt < 13.5 && obs.choca(x, z, false)) alt = 13.5; y = alt; arriba = false; enEscalera = false; }
       else { if (y > 0.05) { y = 0; [x, z] = puntoLibre(obs, x, z); } if (anda) [x, z, y, arriba, enEscalera] = mover(obs, x, z, dx, dz, y); }
-    } else if (anda) [x, z, y, arriba, enEscalera] = mover(obs, x, z, dx, dz, y);
+    } else if (anda) {
+      const n=Math.ceil(Math.hypot(dx,dz)/.14);
+      for(let i=0;i<n;i++){
+        const nx=x+dx/n,nz=z+dz/n;
+        if(conduce){
+          if(!cabeEquipo(obs,tipoAct,nx,nz,yaw,elev))break;
+          x=nx;z=nz;
+        }else [x,z,y,arriba,enEscalera]=mover(obs,x,z,dx/n,dz/n,y);
+      }
+    }
     // El peatón puede rodear un equipo detenido y salir si apareció muy cerca.
     if (anda && !arriba && y===0 && !U0.vuela) {
       for (const q of trafico?.()?.flota || []) {
@@ -405,7 +472,7 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
         const {r,fig}=q;
         const distancia=(px,pz)=>{
           const ax=px-fig.position.x, az=pz-fig.position.z;
-          const a=ax*r.dx+az*r.dz, lado=Math.abs(ax*r.dz-az*r.dx);
+          const sx=Math.sin(fig.rotation.y),sz=Math.cos(fig.rotation.y),a=ax*sx+az*sz, lado=Math.abs(ax*sz-az*sx);
           const atras=q.u.vehiculo?1.15:.38, frente=q.u.palet||q.u.plataforma?2.2:1.15;
           return Math.max(-a-atras,a-frente,lado-(q.u.vehiculo ? .63 : .5));
         };
@@ -428,7 +495,8 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
       for (const w of u.alas) { w.h.rotation.z = enAire ? w.sx * (0.1 + bat) : w.sx * -1.25; w.cd.rotation.z = enAire ? w.sx * bat * 0.6 : w.sx * -0.5; }
       u.cuerpo.rotation.x = enAire ? (anda ? 0.5 : 0.15) : 0; }
     const techo = !arriba && obs.altoMezanine && obs.enPlaca(x, z) ? obs.altoMezanine : Infinity;   // bajo la placa del mezanine ni la cámara ni la plataforma la atraviesan
-    if (u.sube && !man) elev = Math.max(0, Math.min(u.sube, techo - 2.3, elev + ((teclas.has('Space') ? 1 : 0) - (teclas.has('KeyC') ? 1 : 0)) * 1.3 * dt));
+    const anteriorElev=elev; if (u.sube && !man) elev = Math.max(0, Math.min(u.sube, techo - 2.3, elev + ((teclas.has('Space') ? 1 : 0) - (teclas.has('KeyC') ? 1 : 0)) * 1.3 * dt));
+    if(elev>anteriorElev && !cabeEquipo(obs,tipoAct,x,z,yaw,elev))elev=anteriorElev;
     if (man) { const obj = man.fase ? 0.15 : man.h, d = obj - elev, ps = 1.6 * dt;
       if (Math.abs(d) <= ps) { elev = obj; if (!man.fase) { man.fase = 1; man.t = t + 700; man.fn(); } else man = null; } else if (!man.fase || t > man.t) elev += Math.sign(d) * ps; }
     if (u.horq) { u.horq.position.y = elev; for (const m of u.mastil) { m.scale.y = elev + 0.6; m.position.y = (elev + 0.6) / 2 + 0.1; } }
@@ -479,7 +547,7 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   }
 
   function entrar() {
-    window.addEventListener('blur',reposo);
+    window.addEventListener('blur',reposo); document.addEventListener('focusin',enfocar);
     if(tactil) {
       cont.append(pad);
       canvas.addEventListener('pointerdown',tocar);
@@ -496,7 +564,7 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
   }
   function salir() {
     if (!activo) return; activo = false; cancelAnimationFrame(raf);
-    window.removeEventListener('blur',reposo); pad.remove(); clearTimeout(avisar.t);
+    window.removeEventListener('blur',reposo); document.removeEventListener('focusin',enfocar); pad.remove(); clearTimeout(avisar.t);
     canvas.removeEventListener('pointerdown',tocar);
     canvas.removeEventListener('pointermove',mirar);
     canvas.removeEventListener('lostpointercapture',soltarMirada);
@@ -511,7 +579,11 @@ export function crearCaminata({ THREE, scene, camera, controls, renderer, cont, 
     controls.enabled = true; controls.update(); alSalir?.();
   }
   entrar();
-  return { salir, get activo() { return activo; }, posicion: () => [x, z], rayo, maniobra, avisar, personaje: (t) => { poner(t); op.visible = !primera; },
+  return { salir, get activo() { return activo; }, posicion: () => [x, z], rayo, maniobra, avisar, personaje: (t) => {
+      if(man || lleva?.() || elev>.4){avisar('Termine la maniobra, deposite la carga y baje el equipo.');return false;}
+      if(medidasEquipo[t] && (arriba || enEscalera || !cabeEquipo(obs,t,x,z,yaw))){avisar('Busque una zona libre en planta baja.');return false;}
+      poner(t);op.visible=!primera;return true;
+    },
     equipo: () => { const u = op.userData; return { tipo: tipoAct, palet: !!u.palet, sube: u.sube || 0, plataforma: !!u.plataforma, elev, y, alcance: (u.plataforma ? elev : 0) + 2.3 }; } };
 }
 
@@ -532,7 +604,7 @@ export function pasillosSimulados(obs, parqueados = []) {
     }
   }
   // Reservar un corredor completo incluyendo horquillas y contrapeso.
-  const margen = .87;
+  const margen = 1.36;
   for (const b of filas.values()) {
     const horizontal = b.x1-b.x0 >= b.z1-b.z0;
     const a = horizontal ? 'x' : 'z', p = horizontal ? 'z' : 'x';
@@ -547,7 +619,7 @@ export function pasillosSimulados(obs, parqueados = []) {
         const hueco = signo*(c[p+(signo>0?'0':'1')]-borde);
         if (hueco>0 && c[a+'1']>inicio+1 && c[a+'0']<fin-1) distancia = Math.min(distancia,hueco);
       }
-      const carril = borde + signo*Math.max(.96,distancia/2);
+      const carril = borde + signo*Math.max(1.4,distancia/2);
       const cortes = vecinos.filter(c=>c[p+'0']<=carril+margen && c[p+'1']>=carril-margen)
         .map(c=>[c[a+'0']-.24,c[a+'1']+.24]).sort((u,v)=>u[0]-v[0]);
       let desde = inicio;
@@ -588,7 +660,7 @@ export function crearTrafico(THREE, scene, modelo, estacionados) {
   }
   const tipos = ['montacargas','estibador_bordo','estibador_pie','apilador','stockpicker','kart','estibador_pie','estibador_bordo'];
   const grupo = new THREE.Group();
-  const flota = pasillosSimulados(obs,estacionados).map((r,i)=>{
+  const flota = pasillosSimulados(obs,estacionamiento(obs,estacionados)).map((r,i)=>{
     const tipo = tipos[i], fig = crearPersonaje(THREE,tipo), u = fig.userData;
     const sombra = new THREE.Mesh(new THREE.CircleGeometry(1,20).rotateX(-Math.PI/2),
       new THREE.MeshBasicMaterial({color:0x1a202b,transparent:true,opacity:.23,depthWrite:false}));
@@ -598,7 +670,7 @@ export function crearTrafico(THREE, scene, modelo, estacionados) {
     const s = min+(max-min)*((.28+i*.37)%1);
     fig.position.set(r.x+r.dx*s,0,r.z+r.dz*s);
     grupo.add(fig);
-    return {r,fig,u,min,max,s,dir:i%2?-1:1,v:0,fase:0,espera:0,vel:u.vehiculo?1.85:1.04};
+    return {r,fig,u,min,max,s,dir:1,v:0,fase:0,espera:0,vel:u.vehiculo?1.85:1.04};
   });
   scene.add(grupo);
   function avanzar(dt, jugador, visible) {
@@ -616,11 +688,16 @@ export function crearTrafico(THREE, scene, modelo, estacionados) {
       q.s += paso;
       if (q.espera>0) {
         q.espera = Math.max(0,q.espera-dt);
-        if (u.horq) u.horq.position.y = .55*Math.sin(Math.PI*q.espera/3)**2;
+        if (u.carga)u.carga.visible=q.dir<0;
         if (!q.espera) q.dir *= -1;
       } else if (falta<.004) { q.v=0; q.espera=3; }
-      pos.set(r.x+r.dx*q.s,0,r.z+r.dz*q.s);
-      for (const w of u.ruedas) w.rotation.x += paso/w.userData.r;
+      // Girar los equipos manuales alrededor del centro del conjunto operario + carga.
+      const centro=u.empuja?(u.palet?1:.47):0;
+      const progreso=q.espera>0 ? (1-Math.cos(Math.PI*(1-q.espera/3)))/2 : 0;
+      const giro=q.dir===1?progreso:1-progreso;
+      fig.rotation.y=(r.dx?Math.PI/2:0)+(u.empuja?Math.PI*giro:0);
+      pos.set(r.x+r.dx*(q.s+centro)-Math.sin(fig.rotation.y)*centro,0,r.z+r.dz*(q.s+centro)-Math.cos(fig.rotation.y)*centro);
+      for (const w of u.ruedas) w.rotation.x += (u.empuja?Math.abs(paso):paso)/w.userData.r;
       if (u.empuja) {
         q.fase += paso*4.4;
         const a = Math.sin(q.fase)*.45*(cerca?0:Math.min(1,q.v*3));
