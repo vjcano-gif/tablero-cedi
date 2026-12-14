@@ -133,13 +133,14 @@ export function instalarRF(E,cont,st,detalle) {
     if(c.paso==='fin'&&hist.at(-1)?.estado==='Reconteo de supervisor')boton('Practicar reconteo',()=>{
       const u=c.u;reiniciar();return leer(E.ubic.cod[u]);
     });
+    if(st.laboratorio)boton('Laboratorio WMS',()=>{panel.hidden=true;st.laboratorio.volver()});
     if(hist.length)boton('Exportar JSON',()=>{
       const a=document.createElement('a');a.download='Conteos_RF.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(hist,null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
     });
     get('span').textContent=hist.length;
   }
   function guardar(){
-    const r=ses.cerrar();hist.push(r);
+    const r=ses.cerrar();hist.push(r);st.laboratorio?.registrar(r);
     mostrarHistorial();
     return r.estado+' · '+r.filas.filter(f=>f.delta).length+' diferencias';
   }
@@ -166,6 +167,11 @@ export function instalarRF(E,cont,st,detalle) {
   get('[data-hide]').onclick=()=>{panel.hidden=true;input.blur()};
   abrir.onclick=()=>{panel.hidden=false;detalle();pintar();if(!st.caminata?.activo)input.focus();if(!msg.textContent)msg.textContent='Apunte a la etiqueta de ubicación o use el lector.'};
   return {
+    tarea(tipo,u){
+      if(ses.c.u!=null&&ses.c.paso!=='fin'&&!confirm('¿Reemplazar la captura RF en curso?'))return;
+      modo.value=tipo;reiniciar();objetivo=u;msg.textContent='Confirme la ubicación de la tarea';abrir.onclick();
+    },
+    meta(){return panel.hidden||objetivo==null||ses.c.paso==='fin'?null:E.ubic.cod[objetivo]},
     get activo(){return !panel.hidden},
     reset(){reiniciar();hist=[];get('pre').textContent='';msg.textContent='';panel.hidden=true},
     leer3D(u,carga){
