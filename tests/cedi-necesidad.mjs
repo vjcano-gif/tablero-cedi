@@ -13,11 +13,11 @@ const E = { items, ubic: { em: [] }, meta: { estados_maestro: [] } }, Q = { med,
 const P = { diasCaraMin: 3, aprovecha: 60, maxUbicPicking: 3, polA: 20, polB: 30, polC: 45, holgura: 100 };
 const R = necesidadUbicaciones(E, S, Q, P), x = R.porArea[0];
 const a = (sku) => R.arts.find(t => items[t.i].sku === sku);
-// A1: 40 u/día × 3 d = 120 u = 10 cajas = 180 L ÷ 60 % → cabe en 400 L (13 cajas = 156 u)
-assert.equal(a('A1').uPick, 120); assert.equal(a('A1').val, 400000); assert.equal(a('A1').cap, 156);
-// A2: 240 u = 20 cajas: 400 L no alcanza, 600 L sí (20 cajas)
+// A1: 40 u/día × 3 d = 120 u × 1,5 L = 180 L ÷ 60 % → cabe en 400 L (160 u)
+assert.equal(a('A1').uPick, 120); assert.equal(a('A1').val, 400000); assert.equal(a('A1').cap, 160);
+// A2: 240 u: 400 L no alcanza (160 u), 600 L sí (240 u)
 assert.equal(a('A2').val, 600000); assert.equal(a('A2').n, 1); assert(a('A2').alcanza);
-// B1 y C1: una caja mínima, la canasta pequeña; S1 (sin venta) no pide picking
+// B1 (30 u) y C1 (15 u): la canasta pequeña; S1 (sin venta) no pide picking
 assert.equal(a('B1').val, 400000); assert.equal(a('C1').val, 400000); assert.equal(a('S1'), undefined);
 assert.deepEqual(x.req.slice(1), [2, 1, 1]);
 // todo se cubre: el C toma bronce de 600 L (no hay bronce de 400) y no se gasta oro
@@ -35,6 +35,15 @@ assert.equal(R3.filas.find(r => r.med === 1 && r.val === 600000).reqH, 4);
 // política sin días por clase: usa los días objetivo de Parámetros
 const R4 = necesidadUbicaciones(E, S, Q, { ...P, polA: 0, diasObjetivo: 10 });
 assert.equal(R4.arts.find(t => items[t.i].sku === 'A1').uRes, 280);
+// artículo sin cara ni reserva pero con stock en el plano: toma el área de esa ubicación; sin ninguna, se dimensiona con todas las áreas
+const sinCara = { idx: 7, abc: 'B', media: 2, nuevo: false, qPick: 0, caras: [], resU: null, resQ: 0 };
+items.push(item(7, 'B9')); S.art.push(sinCara);
+E.det = { u: [3], i: [7] }; E.detPorItem = []; E.detPorItem[7] = [0];
+let R6 = necesidadUbicaciones(E, S, Q, P), b9 = R6.arts.find(t => items[t.i].sku === 'B9');
+assert.equal(b9.area, '30'); assert.equal(b9.val, 400000);
+E.detPorItem[7] = [];
+R6 = necesidadUbicaciones(E, S, Q, P); b9 = R6.arts.find(t => items[t.i].sku === 'B9');
+assert.equal(b9.area, 'Sin ubicación hoy'); assert.equal(b9.val, 400000); assert.equal(R6.tot.sinDato, 0);
 console.log('necesidad de ubicaciones: ok');
 // integración con el motor real: archivos → construir → slotting → necesidad
 import { construir } from '../motor.js';

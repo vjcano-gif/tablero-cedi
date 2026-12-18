@@ -628,7 +628,7 @@ export function tamanoSugerido(E, S, Pin = {}) {
 }
 
 /** Necesidad de ubicaciones por tamaño y medalla. Por cada artículo que debe estar en picking (misma regla que la capacidad):
- * la medalla que le toca (A oro, B plata, C bronce), las unidades de su cara (venta diaria × días de picking, al menos una caja)
+ * la medalla que le toca (A oro, B plata, C bronce), las unidades de su cara (venta diaria × días de picking, al menos una unidad)
  * y el tamaño de ubicación más pequeño de su área, compatible con él, donde caben; si ninguno alcanza, varias caras del mayor
  * (hasta maxUbicPicking). La reserva lleva el resto de los días de la política (días de la clase − días de picking), en
  * posiciones de reserva del tamaño típico de su área. Se compara con lo instalado: una necesidad se cubre con una posición del
@@ -653,29 +653,36 @@ export function necesidadUbicaciones(E, S, Q, Pin = {}) {
   const mediana = (l) => { const v = [...l].sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
   const todasRes = [...resVol.values()].flat(), resTip = new Map([...resVol].map(([a, l]) => [a, mediana(l)])), resGen = todasRes.length ? mediana(todasRes) : null;
   const nec = new Map(), arts = [], area = new Map();
-  const A = (ar) => { let x = area.get(ar); if (!x) area.set(ar, x = { area: ar, req: [0, 0, 0, 0], reqH: [0, 0, 0, 0], inst: [0, 0, 0, 0], faltan: [0, 0, 0, 0], sinDato: 0, noAlcanza: 0, pesados: 0, resReq: 0, resSinDato: 0, resInst: resInst.get(ar) || 0 }); return x; };
+  const A = (ar) => { let x = area.get(ar); if (!x) area.set(ar, x = { area: ar, req: [0, 0, 0, 0], reqH: [0, 0, 0, 0], inst: [0, 0, 0, 0], faltan: [0, 0, 0, 0], sinDato: 0, sinVol: 0, sinUbic: 0, noAlcanza: 0, pesados: 0, resReq: 0, resSinDato: 0, resInst: resInst.get(ar) || 0 }); return x; };
+  // área del artículo: su cara de picking, su reserva, cualquier ubicación del plano donde tenga stock o la del slotting del WMS
+  const enPlano = (u) => u != null && S.ub[u] && S.ub[u].enPlano, SIN_UB = 'Sin ubicación hoy';
+  const refDe = (a) => { if (a.caras.length) return a.caras[0].u; if (a.resU != null) return a.resU;
+    for (const d of (E.detPorItem && E.detPorItem[a.idx]) || []) if (enPlano(E.det.u[d])) return E.det.u[d];
+    const w = S.reabItem && S.reabItem.get(a.idx); if (w) for (const x of w) if (enPlano(x.u)) return x.u; return null; };
+  const candTodas = new Map(); for (const l of cand.values()) for (const [k, c] of l) if (!candTodas.has(k)) candTodas.set(k, c);
   for (const a of S.art) {
     const debe = a.abc === 'A' || a.abc === 'B' || (a.abc === 'C' && (a.qPick > 0 || P.cPicking === 'espacio')) || (a.nuevo && P.nuevoComo !== 'reserva'); if (!debe) continue;
-    const it = E.items[a.idx], ref = a.caras.length ? a.caras[0].u : a.resU, ar = ref != null ? Q.area[ref] : 'Otras', x = A(ar);
+    const it = E.items[a.idx], ref = refDe(a), ar = ref != null ? Q.area[ref] : SIN_UB, x = A(ar);
     const med = a.abc === 'A' ? 1 : a.abc === 'B' ? 2 : 3, k = a.abc === 'A' || a.abc === 'B' ? a.abc : 'C';
     const pol = Math.max(1, +P['pol' + k] > 0 ? +P['pol' + k] : +P.diasObjetivo || 30), d = a.media > 0 ? a.media : 0;
     const dPick = Math.min(pol, objetivoWips(it, ref != null ? E.ubic.zonaSlot?.[ref] : '')?.[0] ?? P.diasCaraMin);
+    // la cara se mide en unidades (en picking se abre la caja): la caja completa solo se usa para mostrarla
     const uc = it.u_caja > 1 ? it.u_caja : 1, vU = it.vol_u > 0 ? it.vol_u : (it.ancho_cm > 0 && it.alto_cm > 0 && it.largo_cm > 0 ? it.ancho_cm * it.alto_cm * it.largo_cm : null), vCaja = vU ? uc * vU : null;
-    const uPick = Math.max(uc, Math.ceil(d * dPick / uc) * uc), uRes = d > 0 ? Math.max(0, Math.ceil(d * (pol - dPick))) : 0, pesado = it.peso_u >= P.pesoPesado;
+    const uPick = Math.max(1, Math.ceil(d * dPick)), uRes = d > 0 ? Math.max(0, Math.ceil(d * (pol - dPick))) : 0, pesado = it.peso_u >= P.pesoPesado;
     // tamaño: el más pequeño compatible donde cabe la cara; si ninguno, el mayor con varias caras
     let mejor = null, mayor = null;
-    for (const c of (cand.get(ar) || new Map()).values()) {
+    for (const c of (ar === SIN_UB ? candTodas : cand.get(ar) || new Map()).values()) {
       if (!compatible(E, c.r, it)) continue;
-      const cap = c.wms ? Math.floor(c.val / uc) * uc : vCaja ? Math.floor(c.val * f / vCaja) * uc : null; if (!(cap > 0)) continue;
+      const cap = c.wms ? c.val : vU ? Math.floor(c.val * f / vU) : null; if (!(cap > 0)) continue;
       if (cap >= uPick && (!mejor || cap < mejor.cap)) mejor = { ...c, cap };
       if (!mayor || cap > mayor.cap) mayor = { ...c, cap };
     }
     const el = mejor || mayor, n = el ? (mejor ? 1 : Math.min(P.maxUbicPicking, Math.ceil(uPick / el.cap))) : 0, alcanza = !!el && n * el.cap >= uPick;
     const vRes = vU ? uRes * vU : null, tRes = resTip.get(ar) ?? resGen, nRes = uRes === 0 ? 0 : vRes != null && tRes ? Math.ceil(vRes / (tRes * f)) : null;
-    x.req[med] += el ? n : 0; if (!el) x.sinDato++; else if (!alcanza) x.noAlcanza++; if (pesado) x.pesados++;
+    x.req[med] += el ? n : 0; if (!el) { x.sinDato++; if (!vU) x.sinVol++; else x.sinUbic++; } else if (!alcanza) x.noAlcanza++; if (pesado) x.pesados++;
     if (nRes == null) x.resSinDato++; else x.resReq += nRes;
     if (el) { const kn = ar + '|' + el.tipo + '|' + el.k + '|' + med; let g = nec.get(kn); if (!g) nec.set(kn, g = { area: ar, tipo: el.tipo, k: el.k, val: el.val, wms: el.wms, med, req: 0, arts: 0 }); g.req += n; g.arts++; }
-    arts.push({ i: a.idx, area: ar, abc: a.abc, nuevo: a.nuevo, med, media: d, dPick, pol, uc, vCaja, uPick, cajas: uPick / uc, tipo: el ? el.tipo : null, val: el ? el.val : null, wms: el ? el.wms : false, cap: el ? el.cap : null, n, alcanza, uRes, nRes, pesado });
+    arts.push({ i: a.idx, area: ar, ref, abc: a.abc, nuevo: a.nuevo, med, media: d, dPick, pol, uc, vCaja, uPick, cajas: uPick / uc, tipo: el ? el.tipo : null, val: el ? el.val : null, wms: el ? el.wms : false, cap: el ? el.cap : null, n, alcanza, uRes, nRes, pesado });
   }
   // asignación: por área y tipo, oro primero y lo grande primero; cada necesidad toma la posición más parecida que la cubre
   const filas = new Map(), fila = (o) => { const kf = o.area + '|' + o.tipo + '|' + o.k + '|' + o.med; let r = filas.get(kf); if (!r) filas.set(kf, r = { area: o.area, tipo: o.tipo, k: o.k, val: o.val, wms: o.wms, med: o.med, req: 0, reqH: 0, arts: 0, inst: 0, libres: 0, usadas: 0, faltan: 0 }); return r; };
@@ -693,7 +700,7 @@ export function necesidadUbicaciones(E, S, Q, Pin = {}) {
   }
   const T = A('__tot'); area.delete('__tot');
   for (const x of area.values()) { for (const m of [0, 1, 2, 3]) { T.req[m] += x.req[m]; T.reqH[m] += x.reqH[m]; T.inst[m] += x.inst[m]; T.faltan[m] += x.faltan[m]; }
-    for (const c of ['sinDato', 'noAlcanza', 'pesados', 'resReq', 'resSinDato', 'resInst']) T[c] += x[c]; }
+    for (const c of ['sinDato', 'sinVol', 'sinUbic', 'noAlcanza', 'pesados', 'resReq', 'resSinDato', 'resInst']) T[c] += x[c]; }
   const ordF = [...filas.values()].sort((a, b) => String(a.area).localeCompare(String(b.area)) || String(a.tipo).localeCompare(String(b.tipo)) || a.med - b.med || a.val - b.val);
   return { P, holgura: h, filas: ordF, porArea: [...area.values()].sort((a, b) => String(a.area).localeCompare(String(b.area))), tot: T, arts,
     sobran: ordF.reduce((t, r) => t + (r.med > 0 ? Math.max(0, r.inst - r.usadas) : 0), 0), resTipica: resGen };

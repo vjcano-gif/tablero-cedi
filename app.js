@@ -496,7 +496,7 @@ function tarjetaNecesidad(R) {
     <td class="num">${N(x.sinDato)}</td><td class="num">${N(x.noAlcanza)}</td></tr>`;
   return `<div class="tarjeta" id="nuTarjeta"><h2>Necesidad de ubicaciones: tamaño y medalla que pide el portafolio</h2>
     <div class="nota-mini">Por cada artículo que debe estar en picking (A, B, C con venta y nuevos, según la regla de arriba): la medalla que le toca (A oro, B plata, C bronce),
-      su cara = venta diaria × días de picking (la cobertura mínima, ${P.diasCaraMin} d, o la meta de su grupo), al menos una caja, y el tamaño más pequeño de su área donde cabe con ${P.aprovecha} % del volumen aprovechable.
+      su cara = venta diaria × días de picking (la cobertura mínima, ${P.diasCaraMin} d, o la meta de su grupo), en unidades, y el tamaño más pequeño de su área donde cabe con ${P.aprovecha} % del volumen aprovechable.
       Si ninguno alcanza, varias caras del más grande (hasta ${P.maxUbicPicking}). La reserva guarda el resto de los días de la política. Las necesidades se piden con ${hp} % de ocupación.</div>
     <div class="filtros" style="margin-top:6px">${inp('polA', 'Días de inventario · A', 1)}${inp('polB', 'Días · B', 1)}${inp('polC', 'Días · C', 1)}${inp('holgura', 'Ocupación objetivo (%)', 5)}<button id="nuAplicar">Recalcular</button>
       <span class="nota-mini" style="align-self:center">0 = los ${N(P.diasObjetivo)} días objetivo de Parámetros</span></div>
@@ -506,7 +506,7 @@ function tarjetaNecesidad(R) {
       <div class="kpi ${t.faltan[2] ? 'rojo' : 'verde'}"><span class="t">Plata</span><span class="v">${sig(t.faltan[2])}</span><span class="s">${N(t.inst[2])} instaladas para ${N(t.reqH[2])} de los B · puede tomar el oro que sobre</span></div>
       <div class="kpi ${t.faltan[3] ? 'rojo' : 'verde'}"><span class="t">Bronce</span><span class="v">${sig(t.faltan[3])}</span><span class="s">${N(t.inst[3])} instaladas para ${N(t.reqH[3])} de los C · ${N(R.sobran)} posiciones de picking sobran en total</span></div>
       <div class="kpi ${t.resReq > t.resInst ? 'rojo' : 'azul'}"><span class="t">Reserva</span><span class="v">${N(t.resReq)}</span><span class="s">posiciones para el resto de la política · instaladas ${N(t.resInst)}${R.resTipica ? ` · típica de ${tamH({ val: R.resTipica })}` : ''}</span></div>
-      <div class="kpi"><span class="t">Sin dato para dimensionar</span><span class="v">${N(t.sinDato)}</span><span class="s">artículos sin volumen o sin ubicación compatible medida · ${N(t.noAlcanza)} no caben ni con ${P.maxUbicPicking} caras · ${N(t.pesados)} pesados (van abajo)</span></div></div>
+      <div class="kpi"><span class="t">Sin dato para dimensionar</span><span class="v">${N(t.sinDato)}</span><span class="s">${N(t.sinVol)} sin volumen en el maestro de artículos · ${N(t.sinUbic)} sin ubicación compatible con medidas · ${N(t.noAlcanza)} no caben ni con ${P.maxUbicPicking} caras · ${N(t.pesados)} pesados (van abajo)</span></div></div>
     <h3>Por área</h3>
     <div class="envoltura-tabla"><table class="tabla compacta"><thead><tr><th rowspan="2">Área</th><th colspan="3" class="thg">Oro</th><th colspan="3" class="thg">Plata</th><th colspan="3" class="thg">Bronce</th><th colspan="3" class="thg">Reserva</th><th rowspan="2" class="num">Sin dato</th><th rowspan="2" class="num">No caben</th></tr>
       <tr>${'<th class="num">Pide</th><th class="num">Hay</th><th class="num">Faltan</th>'.repeat(4)}</tr></thead>
@@ -518,7 +518,9 @@ function tarjetaNecesidad(R) {
     <div class="fila botones"><button id="nuCsv">Exportar la tabla (${N(R.filas.length)})</button><button id="nuCsvArt">Exportar por artículo (${N(R.arts.length)})</button></div>
     <div class="nota-mini"><b>Cómo leerlo:</b> “Pide” es lo que necesita el portafolio con la política; “Hay” son las posiciones instaladas de ese tamaño y medalla, ocupadas o no (es un balance de diseño, no una lista de traslados).
       Un faltante se calcula después de sustituir: una necesidad se cubre con una posición del mismo tipo, de su tamaño o más grande y de su medalla o mejor, usando primero la más parecida para no gastar oro; “Faltan” es lo que no se cubre ni así y “Sobran” lo que queda sin usar.
-      Supone que salen de picking los artículos sin venta (si la regla es “dejarlos donde están”, el espacio real es menor). La compatibilidad de tipo se revisa con una ubicación de cada tamaño. Reserva: unidades del resto de los días × volumen unitario, en posiciones del tamaño típico de reserva de su área.</div></div>`;
+      Supone que salen de picking los artículos sin venta (si la regla es “dejarlos donde están”, el espacio real es menor). La compatibilidad de tipo se revisa con una ubicación de cada tamaño. Reserva: unidades del resto de los días × volumen unitario, en posiciones del tamaño típico de reserva de su área.
+      El área de cada artículo es la de su cara de picking; si no tiene, la de su reserva, la de cualquier ubicación del plano donde tenga stock o la del slotting del WMS. “Sin ubicación hoy”: no tiene ninguna; se dimensiona con los tamaños de todas las áreas.
+      La cara se mide en unidades sueltas (en picking se abre la caja); la tabla de capacidad de arriba cuenta 1 posición por artículo sin mirar el tamaño, por eso las dos cifras no tienen que coincidir.</div></div>`;
 }
 function enlazarNecesidad(R) {
   const b = $('#nuAplicar'); if (!b) return;
@@ -528,8 +530,8 @@ function enlazarNecesidad(R) {
   const bajar = (l, nom) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + l.join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = `${nom}_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   $('#nuCsv').onclick = () => bajar([['Área', 'Tipo', 'Tamaño', 'Capacidad del WMS', 'Medalla', 'Artículos', 'Pide sin holgura', 'Pide', 'Hay', 'Vacías hoy', 'Faltan', 'Sobran'].join(';'),
     ...R.filas.map(r => [r.area, r.tipo, r.wms ? r.val + ' u' : Math.round(r.val / 1000) + ' L', r.wms ? 'Sí' : 'No', NOM_MED[r.med], r.arts, r.req, r.reqH, r.inst, r.libres, r.faltan, Math.max(0, r.inst - r.usadas)].map(q).join(';'))], 'necesidad_ubicaciones');
-  $('#nuCsvArt').onclick = () => bajar([['Artículo', 'Descripción', 'Área', 'Clase', 'Nuevo', 'Medalla que le toca', 'Venta diaria', 'Días de picking', 'Días de la política', 'Unidades por caja', 'Volumen caja cm3', 'Unidades de la cara', 'Tipo', 'Tamaño', 'Le caben (u)', 'Caras', 'Alcanza', 'Unidades en reserva', 'Posiciones de reserva', 'Pesado'].join(';'),
-    ...R.arts.map(x => { const it = E.items[x.i]; return [it.sku, it.desc, x.area, x.abc, x.nuevo ? 'Sí' : 'No', NOM_MED[x.med], x.media, x.dPick, x.pol, x.uc, x.vCaja, x.uPick, x.tipo, x.val == null ? '' : x.wms ? x.val + ' u' : Math.round(x.val / 1000) + ' L', x.cap, x.n, x.alcanza ? 'Sí' : 'No', x.uRes, x.nRes, x.pesado ? 'Sí' : 'No'].map(q).join(';'); })], 'necesidad_por_articulo');
+  $('#nuCsvArt').onclick = () => bajar([['Artículo', 'Descripción', 'Área', 'Clase', 'Nuevo', 'Medalla que le toca', 'Venta diaria', 'Días de picking', 'Días de la política', 'Unidades por caja', 'Volumen caja cm3', 'Unidades de la cara', 'Ubicación de referencia', 'Tipo', 'Tamaño', 'Le caben (u)', 'Caras', 'Alcanza', 'Unidades en reserva', 'Posiciones de reserva', 'Pesado'].join(';'),
+    ...R.arts.map(x => { const it = E.items[x.i]; return [it.sku, it.desc, x.area, x.abc, x.nuevo ? 'Sí' : 'No', NOM_MED[x.med], x.media, x.dPick, x.pol, x.uc, x.vCaja, x.uPick, x.ref != null ? E.ubic.cod[x.ref] : '', x.tipo, x.val == null ? '' : x.wms ? x.val + ' u' : Math.round(x.val / 1000) + ' L', x.cap, x.n, x.alcanza ? 'Sí' : 'No', x.uRes, x.nRes, x.pesado ? 'Sí' : 'No'].map(q).join(';'); })], 'necesidad_por_articulo');
 }
 function tarjetaBajada(B) {
   const P = E.P, L = B.lista, cupo = P.capResurt > 0;
