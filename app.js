@@ -5,7 +5,7 @@ import { crearMapa } from './mapa.js';
 import { instalarCarga } from './carga.js';
 import { crearDDMRP } from './ddmrp.js';
 import { instalarAyuda } from './ayuda.js';
-import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, capacidadSlotting, ubicacionIdeal, bajadaPreventiva, tamanoSugerido, areaDeCod, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
+import { calcularSlotting, calidadSlotting, ahorroSlotting, ahorroOndas, capacidadSlotting, necesidadUbicaciones, ubicacionIdeal, bajadaPreventiva, tamanoSugerido, areaDeCod, firmaFormato, claseCob, P_SLOT, POLITICA, RECS, TAREAS, NOM_MED, NOM_ABC, CLASES_ABC, ZONAS_PICKING } from './slotting.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
@@ -485,6 +485,52 @@ function tarjetaCapacidad(C) {
       ${C.porArea.map(x => `<tr><td>${esc(x.area)}</td><td class="num">${N(x.inst)}</td><td class="num">${N(x.oro)}</td><td class="num">${N(x.plata)}</td><td class="num">${N(x.bronce)}</td><td class="num">${N(x.ocupVenta)}</td><td class="num">${N(x.ocupSinVenta)}</td><td class="num">${N(x.vacias)}</td><td class="num"><b>${N(x.req)}</b></td><td class="num">${N(x.reqA)}</td><td class="num">${N(x.reqB)}</td><td class="num">${N(x.reqC)}</td></tr>`).join('')}</tbody></table></details>
     <div class="nota-mini">Instaladas: posiciones de las zonas de picking (picking, picking a todo nivel y Modula) dibujadas en el gemelo, sin las bloqueadas. Requeridas: 1 por artículo que debe estar en picking según la regla (A, B, C con venta y nuevos), o más si con su cara de hoy no aguanta ${E.P.diasCaraMin} días de venta (máximo ${E.P.maxUbicPicking}). A pide oro, B plata o mejor, C bronce. Es un conteo de posiciones, no de volumen: una posición grande cuenta igual que una pequeña.</div></div>`;
 }
+// ---- Necesidad de ubicaciones por tamaño y medalla, con la política de días por clase
+const tamH = (r) => r.val == null ? '—' : r.wms ? N(r.val) + ' u (WMS)' : r.val >= 1e6 ? N(r.val / 1e6, nf2) + ' m³' : N(r.val / 1000, nf0) + ' L';
+function tarjetaNecesidad(R) {
+  const P = E.P, t = R.tot, sum = (v) => v[1] + v[2] + v[3], hp = Math.round(R.holgura * 100);
+  const sig = (f) => f ? `<b style="color:#c92a2a">faltan ${N(f)}</b>` : '<b style="color:#2b8a3e">alcanza</b>';
+  const inp = (id, tx, paso) => `<label>${tx}<input type="number" id="nu_${id}" value="${P[id] || 0}" step="${paso}" min="0" style="width:84px"></label>`;
+  const filaA = (x, tot) => `<tr${tot ? ' class="total"' : ''}><td>${tot ? '<b>Total</b>' : esc(x.area)}</td>${[1, 2, 3].map(m => `<td class="num">${N(x.reqH[m])}</td><td class="num">${N(x.inst[m])}</td><td class="num">${x.faltan[m] ? `<b style="color:#c92a2a">${N(x.faltan[m])}</b>` : '0'}</td>`).join('')}
+    <td class="num">${N(x.resReq)}${x.resSinDato ? `<br><span class="nota-mini">+${N(x.resSinDato)} sin volumen</span>` : ''}</td><td class="num">${N(x.resInst)}</td><td class="num">${x.resReq > x.resInst ? `<b style="color:#c92a2a">${N(x.resReq - x.resInst)}</b>` : '0'}</td>
+    <td class="num">${N(x.sinDato)}</td><td class="num">${N(x.noAlcanza)}</td></tr>`;
+  return `<div class="tarjeta" id="nuTarjeta"><h2>Necesidad de ubicaciones: tamaño y medalla que pide el portafolio</h2>
+    <div class="nota-mini">Por cada artículo que debe estar en picking (A, B, C con venta y nuevos, según la regla de arriba): la medalla que le toca (A oro, B plata, C bronce),
+      su cara = venta diaria × días de picking (la cobertura mínima, ${P.diasCaraMin} d, o la meta de su grupo), al menos una caja, y el tamaño más pequeño de su área donde cabe con ${P.aprovecha} % del volumen aprovechable.
+      Si ninguno alcanza, varias caras del más grande (hasta ${P.maxUbicPicking}). La reserva guarda el resto de los días de la política. Las necesidades se piden con ${hp} % de ocupación.</div>
+    <div class="filtros" style="margin-top:6px">${inp('polA', 'Días de inventario · A', 1)}${inp('polB', 'Días · B', 1)}${inp('polC', 'Días · C', 1)}${inp('holgura', 'Ocupación objetivo (%)', 5)}<button id="nuAplicar">Recalcular</button>
+      <span class="nota-mini" style="align-self:center">0 = los ${N(P.diasObjetivo)} días objetivo de Parámetros</span></div>
+    <div class="kpis">
+      <div class="kpi violeta"><span class="t">Posiciones de picking que pide el portafolio</span><span class="v">${N(sum(t.reqH))}</span><span class="s">oro ${N(t.reqH[1])} · plata ${N(t.reqH[2])} · bronce ${N(t.reqH[3])} · ${N(sum(t.req))} sin la holgura${t.inst[0] ? ` · <b>${N(t.inst[0])} instaladas sin calificar</b> no se cuentan (fuera del plano del gemelo o sin muelles ni destello definidos)` : ''}</span></div>
+      <div class="kpi ${t.faltan[1] ? 'rojo' : 'verde'}"><span class="t">Oro</span><span class="v">${sig(t.faltan[1])}</span><span class="s">${N(t.inst[1])} instaladas para ${N(t.reqH[1])} que piden los A</span></div>
+      <div class="kpi ${t.faltan[2] ? 'rojo' : 'verde'}"><span class="t">Plata</span><span class="v">${sig(t.faltan[2])}</span><span class="s">${N(t.inst[2])} instaladas para ${N(t.reqH[2])} de los B · puede tomar el oro que sobre</span></div>
+      <div class="kpi ${t.faltan[3] ? 'rojo' : 'verde'}"><span class="t">Bronce</span><span class="v">${sig(t.faltan[3])}</span><span class="s">${N(t.inst[3])} instaladas para ${N(t.reqH[3])} de los C · ${N(R.sobran)} posiciones de picking sobran en total</span></div>
+      <div class="kpi ${t.resReq > t.resInst ? 'rojo' : 'azul'}"><span class="t">Reserva</span><span class="v">${N(t.resReq)}</span><span class="s">posiciones para el resto de la política · instaladas ${N(t.resInst)}${R.resTipica ? ` · típica de ${tamH({ val: R.resTipica })}` : ''}</span></div>
+      <div class="kpi"><span class="t">Sin dato para dimensionar</span><span class="v">${N(t.sinDato)}</span><span class="s">artículos sin volumen o sin ubicación compatible medida · ${N(t.noAlcanza)} no caben ni con ${P.maxUbicPicking} caras · ${N(t.pesados)} pesados (van abajo)</span></div></div>
+    <h3>Por área</h3>
+    <div class="envoltura-tabla"><table class="tabla compacta"><thead><tr><th rowspan="2">Área</th><th colspan="3" class="thg">Oro</th><th colspan="3" class="thg">Plata</th><th colspan="3" class="thg">Bronce</th><th colspan="3" class="thg">Reserva</th><th rowspan="2" class="num">Sin dato</th><th rowspan="2" class="num">No caben</th></tr>
+      <tr>${'<th class="num">Pide</th><th class="num">Hay</th><th class="num">Faltan</th>'.repeat(4)}</tr></thead>
+      <tbody>${R.porArea.map(x => filaA(x)).join('')}${filaA(t, true)}</tbody></table></div>
+    <h3>Por tipo y tamaño de ubicación</h3>
+    <div class="envoltura-tabla" style="max-height:380px"><table class="tabla compacta"><thead><tr><th>Área</th><th>Tipo</th><th class="num">Tamaño</th><th>Medalla</th><th class="num">Artículos</th><th class="num">Pide</th><th class="num">Hay</th><th class="num">Vacías hoy</th><th class="num">Faltan</th><th class="num">Sobran</th></tr></thead><tbody>
+      ${R.filas.map(r => `<tr><td>${esc(r.area)}</td><td>${esc(r.tipo)}</td><td class="num">${tamH(r)}</td><td>${medH(r.med)}</td><td class="num">${N(r.arts)}</td><td class="num">${N(r.reqH)}</td><td class="num">${N(r.inst)}</td><td class="num">${N(r.libres)}</td>
+        <td class="num">${r.faltan ? `<b style="color:#c92a2a">${N(r.faltan)}</b>` : '0'}</td><td class="num">${N(Math.max(0, r.inst - r.usadas))}</td></tr>`).join('') || '<tr><td colspan="10" class="vacio">Sin ubicaciones de picking con medidas</td></tr>'}</tbody></table></div>
+    <div class="fila botones"><button id="nuCsv">Exportar la tabla (${N(R.filas.length)})</button><button id="nuCsvArt">Exportar por artículo (${N(R.arts.length)})</button></div>
+    <div class="nota-mini"><b>Cómo leerlo:</b> “Pide” es lo que necesita el portafolio con la política; “Hay” son las posiciones instaladas de ese tamaño y medalla, ocupadas o no (es un balance de diseño, no una lista de traslados).
+      Un faltante se calcula después de sustituir: una necesidad se cubre con una posición del mismo tipo, de su tamaño o más grande y de su medalla o mejor, usando primero la más parecida para no gastar oro; “Faltan” es lo que no se cubre ni así y “Sobran” lo que queda sin usar.
+      Supone que salen de picking los artículos sin venta (si la regla es “dejarlos donde están”, el espacio real es menor). La compatibilidad de tipo se revisa con una ubicación de cada tamaño. Reserva: unidades del resto de los días × volumen unitario, en posiciones del tamaño típico de reserva de su área.</div></div>`;
+}
+function enlazarNecesidad(R) {
+  const b = $('#nuAplicar'); if (!b) return;
+  b.onclick = () => { for (const id of ['polA', 'polB', 'polC', 'holgura']) { const x = +$('#nu_' + id).value; if (x >= 0) E.P[id] = x; }
+    localStorage.setItem('cedi.params', JSON.stringify(E.P)); E.filtros.masAn = true; vSlotting(); setTimeout(() => $('#nuTarjeta')?.scrollIntoView({ block: 'start' }), 50); };
+  const q = (x) => x == null ? '' : typeof x === 'number' ? String(Math.round(x * 100) / 100).replace('.', ',') : /[";\n]/.test(x) ? '"' + String(x).replace(/"/g, '""') + '"' : x;
+  const bajar = (l, nom) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + l.join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = `${nom}_${E.meta.wms.corte}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+  $('#nuCsv').onclick = () => bajar([['Área', 'Tipo', 'Tamaño', 'Capacidad del WMS', 'Medalla', 'Artículos', 'Pide sin holgura', 'Pide', 'Hay', 'Vacías hoy', 'Faltan', 'Sobran'].join(';'),
+    ...R.filas.map(r => [r.area, r.tipo, r.wms ? r.val + ' u' : Math.round(r.val / 1000) + ' L', r.wms ? 'Sí' : 'No', NOM_MED[r.med], r.arts, r.req, r.reqH, r.inst, r.libres, r.faltan, Math.max(0, r.inst - r.usadas)].map(q).join(';'))], 'necesidad_ubicaciones');
+  $('#nuCsvArt').onclick = () => bajar([['Artículo', 'Descripción', 'Área', 'Clase', 'Nuevo', 'Medalla que le toca', 'Venta diaria', 'Días de picking', 'Días de la política', 'Unidades por caja', 'Volumen caja cm3', 'Unidades de la cara', 'Tipo', 'Tamaño', 'Le caben (u)', 'Caras', 'Alcanza', 'Unidades en reserva', 'Posiciones de reserva', 'Pesado'].join(';'),
+    ...R.arts.map(x => { const it = E.items[x.i]; return [it.sku, it.desc, x.area, x.abc, x.nuevo ? 'Sí' : 'No', NOM_MED[x.med], x.media, x.dPick, x.pol, x.uc, x.vCaja, x.uPick, x.tipo, x.val == null ? '' : x.wms ? x.val + ' u' : Math.round(x.val / 1000) + ' L', x.cap, x.n, x.alcanza ? 'Sí' : 'No', x.uRes, x.nRes, x.pesado ? 'Sí' : 'No'].map(q).join(';'); })], 'necesidad_por_articulo');
+}
 function tarjetaBajada(B) {
   const P = E.P, L = B.lista, cupo = P.capResurt > 0;
   return `<div class="tarjeta"><h2>Bajada preventiva de reserva (sin datos de ola)</h2>
@@ -798,7 +844,7 @@ async function vSlotting() {
   if (E.ondas === undefined) { E.ondas = await fetch('/api/ondas').then(r => r.json()).catch(() => null); if (E.vista !== 'slotting') return; }
   const sobra = P.capResurt > 0 ? c.resurt - P.capResurt : null, Ah = ahorroSlotting(EF, S, Q, P), km = (m) => N(m / 1000, nf1) + ' km';
   const Ao = E.ondas && E.ondas.fechas.length ? ahorroOndas(EF, S, Q, (u) => E.mapa.st.cal.res.get(u), E.ondas, E.mapa.st.layout.destellos, P, E.mapa.st.layout.flujo || {}) : null;
-  const Cap = capacidadSlotting(EF, S, Q, P), I = ubicacionIdeal(EF, S, Q, P);
+  const Cap = capacidadSlotting(EF, S, Q, P), I = ubicacionIdeal(EF, S, Q, P), Nd = necesidadUbicaciones(EF, S, Q, P);
   v.innerHTML = `
   ${tarjetaPolitica(S)}
   ${selectorFlujo(flujo)}
@@ -831,8 +877,9 @@ async function vSlotting() {
     <details><summary>¿Cómo se elige el destino?</summary><div class="nota-mini">El destino es la ubicación vacía más cercana ${E.mapa.st.cal && E.mapa.st.cal.origen === 'destello' ? 'a la zona de destelle' : 'a los muelles'}, en la misma área, donde el artículo cabe (lo pesado no sube; una Modula solo se cambia por otra bandeja de Modula). Cada destino se propone una sola vez. No se revisa el tipo de acceso ni la familia del área: valide en piso antes de mover.</div></details></div>
     <h2 class="separador">3 · ¿Qué artículo va dónde?</h2>
   ${tarjetaLista(I)}
-  <details class="mas-analisis" id="sqMasAn"${E.filtros.masAn ? ' open' : ''}><summary class="separador">Más análisis: capacidad, tamaño de ubicación, bajada preventiva, ahorro, calidad por área y parámetros</summary>
+  <details class="mas-analisis" id="sqMasAn"${E.filtros.masAn ? ' open' : ''}><summary class="separador">Más análisis: capacidad, necesidad de ubicaciones, tamaño de ubicación, bajada preventiva, ahorro, calidad por área y parámetros</summary>
   ${tarjetaCapacidad(Cap)}
+  ${tarjetaNecesidad(Nd)}
   ${tarjetaTamano(tamanoSugerido(EF, S, P))}
   ${tarjetaBajada(bajadaPreventiva(EF, S, Q, P))}
   <div class="tarjeta"><h2>Slotting · calidad, cobertura de las posiciones y tareas</h2>
@@ -893,7 +940,7 @@ async function vSlotting() {
   v.querySelectorAll('[data-tt]').forEach(el => el.onclick = () => { const k = el.dataset.tt; F.tipos = F.tipos.includes(k) ? F.tipos.filter(x => x !== k) : [...F.tipos, k]; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   v.querySelectorAll('tr[data-ga].clic').forEach(el => el.onclick = () => { F.area = el.dataset.ga === 'Todas' ? '' : el.dataset.ga; F.zona = el.dataset.gz === 'Todas' ? '' : el.dataset.gz; $('#sqArea').value = F.area; $('#sqZona').value = F.zona; cambio(); $('#sqTabla').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   $('#sqMasAn').ontoggle = (e) => { E.filtros.masAn = e.target.open; };
-  enlazarIdeal(I); enlazarPolitica(); enlazarBajada(bajadaPreventiva(EF, S, Q, P)); enlazarTamano(tamanoSugerido(EF, S, P));
+  enlazarIdeal(I); enlazarPolitica(); enlazarBajada(bajadaPreventiva(EF, S, Q, P)); enlazarTamano(tamanoSugerido(EF, S, P)); enlazarNecesidad(Nd);
   const sf = $('#sqFlujo'); if (sf) sf.onchange = () => { E.flujoSlot = sf.value; vSlotting(); };
   $('#sqAplicar').onclick = () => { for (const id of ['diasCaraMin', 'diasCaraMax', 'aprovecha', 'capResurt', 'velPick', 'minResurt']) { const x = +$('#sq_' + id).value; if (x > 0 || (id === 'capResurt' && x === 0)) E.P[id] = x; }
     localStorage.setItem('cedi.params', JSON.stringify(E.P)); recalcular(); E.mapa.refrescarColores(); vSlotting(); };
