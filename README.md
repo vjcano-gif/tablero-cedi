@@ -59,6 +59,7 @@ En cada fuente puede escoger **uno o varios archivos** o **una carpeta**. De una
   - Antes de proponer tareas pregunta la regla para artículos nuevos (cuándo lo son y dónde ubicarlos) para los sin venta (sacarlos de oro, a bronce, a reserva o dejarlos) y para los C que solo están en reserva.
   - Capacidad de picking instalada frente a la requerida, por medalla y por área.
   - Necesidad de ubicaciones: con la política de días por clase (A, B, C) y la ocupación objetivo, cuántas posiciones de picking pide el portafolio por área, tipo, tamaño y medalla (A oro, B plata, C bronce), frente a las instaladas, y cuántas de reserva.
+- **Capacidades creíbles**: si la capacidad volumétrica del WMS y las medidas de una ubicación difieren más de un 25 %, se calcula con la menor y la tarea pide validarla en piso; un volumen unitario más denso que el acero se trata como «sin volumen». Al crear picking, B prefiere plata, un C nunca ocupa oro y se agota el área propia antes de proponer otra. Pruebas en `tests/cedi-auditoria.mjs`.
   - Tamaño de ubicación sugerido: con la capacidad volumétrica de cada ubicación y la caja de cada artículo (unidades por caja × volumen), en cajas completas.
   - Flujos de demanda por prefijo del pedido (ej. maquila vs. general): cada flujo con su propio slotting y sus áreas.
   - Bajada preventiva: sin datos de las olas, lista lo que conviene bajar de reserva al inicio del turno según la venta promedio.

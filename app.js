@@ -436,6 +436,7 @@ function fraseTarea(t, html = true) {   // la instrucción + avisos del maestro 
     if (ub.cp && ub.cp[u]) av.push(`${U(u)} tiene un conteo pendiente: contarla antes de mover.`); }
   if (noAguanta(t)) av.push(`${html ? '<b class="sf">' : ''}Ojo: ${t.capDesp > 0 ? `llena, ${U(t.a)} aguanta ${N(t.cobDesp, nf1)} días (${N(t.capDesp)} u), menos del mínimo de ${E.P.diasCaraMin}: habrá que resurtirla más seguido o buscarle una más grande.` : `según el volumen del artículo en el ERP no cabe ni una unidad en ${U(t.a)}: verificar las medidas del artículo y de la ubicación antes de mover.`}${html ? '</b>' : ''}`);
   if(t.wips!=null) av.push('Cobertura a capacidad propuesta '+N(t.wips,nf1)+' semanas.'+(t.objetivo?' Meta '+t.objetivo.join('–')+' días.':''));
+  if(t.capDudosa) av.push(`${html ? '<b class="sf">' : ''}Validar en piso la capacidad de ${U(t.a)}: el WMS dice ${N(t.capDudosa.wms / 1000)} L y sus medidas dan ${N(t.capDudosa.dim / 1000)} L; se calculó con la menor.${html ? '</b>' : ''}`);
   if(t.verificarDatos) av.push('Propuesta pendiente de validar atributos del maestro antes de ejecutar.');
   const extra = av.filter(Boolean); return fraseBase(t, html) + (extra.length ? ' ' + extra.join(' ') : '');
 }
@@ -513,7 +514,7 @@ function tarjetaNecesidad(R) {
       <tbody>${R.porArea.map(x => filaA(x)).join('')}${filaA(t, true)}</tbody></table></div>
     <h3>Por tipo y tamaño de ubicación</h3>
     <div class="envoltura-tabla" style="max-height:380px"><table class="tabla compacta"><thead><tr><th>Área</th><th>Tipo</th><th class="num">Tamaño</th><th>Medalla</th><th class="num">Artículos</th><th class="num">Pide</th><th class="num">Hay</th><th class="num">Vacías hoy</th><th class="num">Faltan</th><th class="num">Sobran</th></tr></thead><tbody>
-      ${R.filas.map(r => `<tr><td>${esc(r.area)}</td><td>${esc(r.tipo)}</td><td class="num">${tamH(r)}</td><td>${medH(r.med)}</td><td class="num">${N(r.arts)}</td><td class="num">${N(r.reqH)}</td><td class="num">${N(r.inst)}</td><td class="num">${N(r.libres)}</td>
+      ${R.filas.map(r => `<tr><td>${esc(r.area)}</td><td>${esc(r.tipo)}</td><td class="num">${tamH(r)}${r.dud ? ` <span class="sf" title="En ${N(r.dud)} de estas posiciones la capacidad volumétrica del WMS y las medidas no coinciden: se usó la menor. Validar en piso y corregir el maestro.">⚠</span>` : ''}</td><td>${medH(r.med)}</td><td class="num">${N(r.arts)}</td><td class="num">${N(r.reqH)}</td><td class="num">${N(r.inst)}</td><td class="num">${N(r.libres)}</td>
         <td class="num">${r.faltan ? `<b style="color:#c92a2a">${N(r.faltan)}</b>` : '0'}</td><td class="num">${N(Math.max(0, r.inst - r.usadas))}</td></tr>`).join('') || '<tr><td colspan="10" class="vacio">Sin ubicaciones de picking con medidas</td></tr>'}</tbody></table></div>
     <div class="fila botones"><button id="nuCsv">Exportar la tabla (${N(R.filas.length)})</button><button id="nuCsvArt">Exportar por artículo (${N(R.arts.length)})</button></div>
     <div class="nota-mini"><b>Cómo leerlo:</b> “Pide” es lo que necesita el portafolio con la política; “Hay” son las posiciones instaladas de ese tamaño y medalla, ocupadas o no (es un balance de diseño, no una lista de traslados).
@@ -854,13 +855,16 @@ async function vSlotting() {
   <div class="tarjeta">
     <b>Control de slotting · CEREM</b>
     <p>ABC y demanda diaria de slotting · ${S.art[0]?.ventana===84?'12 semanas de salidas':'90 días de referencia. Vuelva a procesar las salidas con 12 semanas completas para activar el período CEREM.'} Los indicadores históricos de 90 días conservan su período.</p>
-    <div class="kpis mini">${[['Propuestas por verificar',Q.tareas.filter(t=>t.verificarDatos).length],['Tareas retenidas',Q.retenidas.length],['Caras sobre capacidad',S.art.reduce((n,a)=>n+a.caras.filter(f=>!f.est&&f.q>f.cap).length,0)],['Posiciones multi-SKU',S.ub.filter(r=>r.pick&&r.skus.size>1).length]].map(([nombre,n])=>`<div class="kpi"><b>${N(n)}</b><br>${nombre}</div>`).join('')}</div>
+    <div class="kpis mini">${[['Propuestas por verificar',Q.tareas.filter(t=>t.verificarDatos).length],['Tareas retenidas',Q.retenidas.length],['Caras sobre capacidad',S.art.reduce((n,a)=>n+a.caras.filter(f=>!f.est&&f.q>f.cap).length,0)],['Posiciones multi-SKU',S.ub.filter(r=>r.pick&&r.skus.size>1).length],['Ubicaciones con capacidad dudosa',S.datos?S.datos.ubicVolDudosa.length:0],['Artículos con volumen dudoso o sin volumen',S.datos?S.datos.itemVolDudoso.length+S.datos.itemSinVol.length:0]].map(([nombre,n])=>`<div class="kpi"><b>${N(n)}</b><br>${nombre}</div>`).join('')}</div>
     <details><summary>Ver restricciones, diferencias y datos pendientes</summary>
     <p>Las propuestas requieren revisión humana. Los atributos de slotting se leen de los maestros. Valide la elegibilidad, la zona de slotting, el seguimiento por LPN, la unidad de demanda, el grupo y las medidas unitarias en centímetros. El ancho, el alto y el largo se evalúan en la orientación registrada.</p>
     <p>WIPS expresa semanas de demanda que caben en picking. Objetivos de referencia en días · aceites 10–12, llantas 7–14, canastillas 14–56 y zona 06, consumo o aseo 1–3. Las salidas cargadas se usan como aproximación a la demanda de picking.</p>
     <div class="envoltura-tabla" style="max-height:310px"><table class="tabla compacta"><thead><tr><th>SKU</th><th>Ubicación</th><th>Revisión</th></tr></thead><tbody>
     ${Q.retenidas.map(t=>`<tr><td>${esc(E.items[t.i].sku)}</td><td>${esc(E.ubic.cod[t.a??t.de]||'—')}</td><td>${esc(t.motivo)}</td></tr>`).join('')}
     ${S.art.flatMap(a=>a.caras.filter(f=>!f.est&&f.q>f.cap).map(f=>`<tr><td>${esc(E.items[a.idx].sku)}</td><td>${esc(E.ubic.cod[f.u])}</td><td>${N(f.q-f.cap)} unidades sobre capacidad</td></tr>`)).join('')}
+    ${S.datos?S.datos.itemVolDudoso.map(i=>`<tr><td>${esc(E.items[i].sku)}</td><td>—</td><td>Volumen unitario imposible en el maestro (${N(E.items[i].vol_u,nf1)} cm³ para ${N(E.items[i].peso_u,nf1)} kg): no se usa; corregirlo para que reciba propuestas</td></tr>`).join(''):''}
+    ${S.datos?S.datos.itemSinVol.map(i=>`<tr><td>${esc(E.items[i].sku)}</td><td>—</td><td>Sin volumen unitario: solo se le calcula capacidad donde el WMS trae máximo en unidades</td></tr>`).join(''):''}
+    ${S.datos?S.datos.ubicVolDudosa.map(u=>`<tr><td>—</td><td>${esc(E.ubic.cod[u])}</td><td>Capacidad dudosa: el WMS dice ${N(S.ub[u].volWms/1000)} L y las medidas dan ${N(S.ub[u].volDim/1000)} L; se usa la menor. Corregir el maestro</td></tr>`).join(''):''}
     </tbody></table></div></details></div>
   ${tarjetaResumen(I, Cap, c, Ah, Q)}
   ${tarjetaMedallas(T)}
