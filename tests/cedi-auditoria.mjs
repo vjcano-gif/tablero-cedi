@@ -60,3 +60,22 @@ if (r4.volWms) {   // el motor leyó la capacidad volumétrica del maestro
   const Q4 = calidadSlotting(E4, S4, () => ({ clase: 1, d: 1 })), t4 = Q4.tareas.find(x => x.tipo === 'ASIGNAR');
   assert(t4 && t4.capDudosa && t4.capDesp === 27, 'capacidad con la menor: 46 L × 60 % ÷ 1 L'); console.log('capacidad dudosa: ok');
 } else console.log('capacidad dudosa: el motor no mapeó cap_max en esta prueba (se omite)');
+
+// A con su cara amarrada vacía y en bronce: no se resurte ahí; se re-amarra a oro y se surte en la nueva posición
+const E5 = await armar({
+  inventario: archivo('sku,ubic,qty,estado', ['001,3002010101,500,DISP']),
+  maestro: archivo('cod,zona_rec,alto,largo,ancho,estado_m', [pk('3001010101'), pk('3001020101'), '3002010101,Reserva,120,120,100,Activo']),
+  articulos: archivo('sku,vol_u,peso_u,u_caja', ['001,1000,0.3,6']),
+  reabasto: archivo('sku,ubic,max,min', ['001,3001020101,40,10']),
+  salidas: archivo('fecha,sku,qty', dias.map(f => f + ',001,5')) });
+const S5 = calcularSlotting(E5), oro5 = E5.idxUbic.get('3001010101'), bronce5 = E5.idxUbic.get('3001020101');
+assert.equal(S5.art[0].caras.length, 1, 'la cara es la amarrada en el WMS'); assert.equal(S5.art[0].qPick, 0);
+const Q5 = calidadSlotting(E5, S5, (x) => x === oro5 ? { clase: 1, d: 1 } : x === bronce5 ? { clase: 3, d: 9 } : null);
+const t5 = Q5.tareas.find(x => x.tipo === 'A_ORO');
+assert(t5, 'hay tarea de re-amarre'); assert.equal(t5.de, bronce5); assert.equal(t5.a, oro5); assert.equal(t5.q, 0);
+assert.equal(t5.surtirDe, E5.idxUbic.get('3002010101')); assert(t5.surtirQ > 0 && t5.surtirQ <= t5.capDesp);
+assert.equal(Q5.tareas.find(x => x.tipo === 'RESURTIR'), undefined, 'no se resurte la cara de bronce');
+// sin oro libre, sigue el resurtido normal en su cara
+const Q6 = calidadSlotting(E5, S5, (x) => x === oro5 ? { clase: 2, d: 1 } : x === bronce5 ? { clase: 2, d: 9 } : null);
+assert(Q6.tareas.find(x => x.tipo === 'RESURTIR' && x.a === bronce5), 'sin oro disponible se resurte donde está');
+console.log('re-amarre de A a oro: ok');

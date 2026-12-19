@@ -372,9 +372,10 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
   const AB = art.filter(a => (a.abc === 'A' || a.abc === 'B')).sort((x, y) => (y.hits||0)-(x.hits||0));
   const hecho = new Map();   // artículo → tarea de cambio de ubicación que ya tiene
 
+  // (un A con su cara amarrada vacía y fuera de oro no se resurte ahí: se re-amarra a oro y se surte en la nueva posición)
   // 1) A sin ninguna cara oro → ubicación oro vacía de su área que aguante el mínimo; si no hay, intercambio con una oro ocupada por C / sin venta
   for (const a of AB) {
-    if (a.abc !== 'A' || !a.caras.length || a.qPick===0) continue; const it = E.items[a.idx];
+    if (a.abc !== 'A' || !a.caras.length) continue; const it = E.items[a.idx];
     const meds = a.caras.map(c => med[c.u]).filter(m => m > 0); if (!meds.length) continue; const mejor = Math.min(...meds); if (mejor === 1) continue;
     const cara = a.caras.reduce((p, c) => c.q > p.q ? c : p), ar = area[cara.u], fam = familia(ub[cara.u].zona), volMin = ub[cara.u].volCm3 || 0;
     const need = Math.max(cara.q, Math.ceil((a.media || 0) * (objetivoWips(it,E.ubic.zonaSlot?.[cara.u])?.[0]??minD)) - (a.capPick - cara.cap));
@@ -386,7 +387,8 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     if (dest == null && mejor === 3) { dest = buscar(vac.get(ar), it, { maxMed: 2, minCap: cara.q, fam, volMin }); if (dest != null) nota = 'No hay oro disponible en el área: sube a plata.'; }
     if (dest == null) nota = 'No hay ubicación oro vacía ni para intercambiar en el área ' + ar + ' donde quepa: primero liberar una oro.';
     const cE = dest != null ? capEn(dest, it) : null, cD = dest != null ? (cE ?? cara.cap) : null;
-    hecho.set(a.idx, nueva('A_ORO', 88, a, { de: cara.u, a: dest, swap, q: cara.q, nota, capEst: dest != null && cE == null, ...(dest != null ? conCambio(a, cara, cD) : {}) }));
+    const surte = dest != null && !swap && a.qPick === 0 && a.resQ > 0 && a.resU != null ? { surtirDe: a.resU, surtirQ: Math.min(a.resQ, cD) } : {};   // cara vacía: se surte de una vez en la oro
+    hecho.set(a.idx, nueva('A_ORO', 88, a, { de: cara.u, a: dest, swap, q: cara.q, nota, capEst: dest != null && cE == null, ...(dest != null ? conCambio(a, cara, cD) : {}), ...surte }));
   }
   // 2) A / B cuya posición llena no aguanta el mínimo → ubicación vacía más grande, sin perder medalla
   for (const a of AB) {
@@ -486,7 +488,7 @@ export function calidadSlotting(E, S, calDe, Pin = {}) {
     if(r){
       tomadas.add(t.a); if(o?.pick)tomadas.add(t.de);
       t.verificarDatos=!it.uom_demanda || E.ubic.elegible?.[t.a]==null || !E.ubic.uomSlot?.[t.a] || E.ubic.seguimiento?.[t.a]==null || !it.grupo_slot || !E.ubic.zonaSlot?.[t.a] || !(it.ancho_cm && it.largo_cm && it.alto_cm);
-      t.capDudosa=t.tipo!=='RESURTIR' && r.volDudoso && !(r.capU>0) && !(r.reab?.get(t.i)>0) ? { wms:r.volWms, dim:r.volDim } : null;
+      t.capDudosa=t.tipo!=='RESURTIR' && r.volDudoso && !(r.capU>0) && !(r.reab?.get(t.i)>0) ? (()=>{ const v=volUnit(it), un=x=>v?Math.floor(x*f/v):null; return { wms:r.volWms, dim:r.volDim, uWms:un(r.volWms), uDim:un(r.volDim) }; })() : null;
       t.wips=t.media>0&&t.capDesp!=null?t.capDesp/(7*t.media):null;
       t.objetivo=objetivoWips(it,E.ubic.zonaSlot?.[t.a]);
     }
@@ -727,12 +729,14 @@ export function necesidadUbicaciones(E, S, Q, Pin = {}) {
       r.faltan = falta; const x = A(r.area); x.reqH[r.med] += r.reqH; x.faltan[r.med] += falta;
     }
   }
+  const vols = arts.map(x => volUnit(E.items[x.i])).filter(v => v > 0), vTip = vols.length ? mediana(vols) : null;   // volumen del artículo típico que va a picking
+  for (const r of filas.values()) r.uTip = r.wms ? r.val : vTip ? Math.floor(r.val * f / vTip) : null;
   const T = A('__tot'); area.delete('__tot');
   for (const x of area.values()) { for (const m of [0, 1, 2, 3]) { T.req[m] += x.req[m]; T.reqH[m] += x.reqH[m]; T.inst[m] += x.inst[m]; T.faltan[m] += x.faltan[m]; }
     for (const c of ['sinDato', 'sinVol', 'sinUbic', 'noAlcanza', 'pesados', 'resReq', 'resSinDato', 'resInst']) T[c] += x[c]; }
   const ordF = [...filas.values()].sort((a, b) => String(a.area).localeCompare(String(b.area)) || String(a.tipo).localeCompare(String(b.tipo)) || a.med - b.med || a.val - b.val);
   return { P, holgura: h, filas: ordF, porArea: [...area.values()].sort((a, b) => String(a.area).localeCompare(String(b.area))), tot: T, arts,
-    sobran: ordF.reduce((t, r) => t + (r.med > 0 ? Math.max(0, r.inst - r.usadas) : 0), 0), resTipica: resGen };
+    sobran: ordF.reduce((t, r) => t + (r.med > 0 ? Math.max(0, r.inst - r.usadas) : 0), 0), resTipica: resGen, resTipicaU: resGen && vTip ? Math.floor(resGen * f / vTip) : null, vTip };
 }
 
 /** Ubicación ideal de cada artículo (con venta o con stock): su ABC del flujo y su ABC dentro del área donde está, la posición de picking
